@@ -325,6 +325,7 @@ struct FeedFiltersView: View {
           Text("No selection includes every type.").font(.footnote).foregroundStyle(.secondary)
           Toggle("Include Shorts", isOn: $library.preferences.includeShorts)
         }
+        StreamingFilterControls(library: library)
         Section("Order") { Picker("Sort", selection: $library.preferences.sort) { ForEach(FeedSort.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } } }
         Section("Sources") {
           ForEach(library.sources.filter { !$0.isDeleted }, id: \.identity) { source in
@@ -340,7 +341,7 @@ struct FeedFiltersView: View {
             }))
           }
         }
-      }.navigationTitle("Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.refresh() } }.accessibilityIdentifier("filters.done") } }
+      }.formStyle(.grouped).navigationTitle("Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.refresh() } }.accessibilityIdentifier("filters.done") } }
     }.frame(minWidth: 320, minHeight: 420)
   }
 }

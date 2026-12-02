@@ -13,6 +13,7 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
   public var includeShorts = true
   public var search = ""
   public var sort: FeedSort = .recommended
+  public var availability: AvailabilityPreferences? = nil
   public init() {}
 }
 public struct FeedCard: Identifiable, Sendable {

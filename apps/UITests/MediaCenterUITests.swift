@@ -368,4 +368,35 @@ import XCTest
     XCTAssertTrue(ui.staticTexts["1 of 2 updated"].waitForExistence(timeout: 10))
     XCTAssertTrue(ui.staticTexts["Could not update Second tide"].exists)
   }
+  func testStreamingCountryAndOfferFilterPreserveWatchState() {
+    app.terminate()
+    app.launchArguments = ["--synthetic", "--synthetic-streaming", "--test-id", UUID().uuidString]
+    app.launch()
+    XCTAssertTrue(ui.staticTexts["fixture.writes"].waitForExistence(timeout: 10))
+    XCTAssertEqual(writes, "Writes: 0")
+    press("feed.filters")
+    #if os(macOS)
+    let country = app.popUpButtons["availability.country"].firstMatch
+    XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
+    app.menuItems["United States"].firstMatch.tap()
+    #else
+    let country = app.buttons["availability.country"].firstMatch
+    XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
+    app.buttons["United States"].firstMatch.tap()
+    #endif
+    press("filter.availability.Subscription")
+    press("filters.done")
+    XCTAssertTrue(media("item.tvShow.show-one").waitForExistence(timeout: 10))
+    XCTAssertEqual(writes, "Writes: 1")
+    #if os(macOS)
+    media("item.tvShow.show-one").click()
+    press("selection.open")
+    #else
+    press("item.tvShow.show-one")
+    #endif
+    XCTAssertTrue(ui.staticTexts["availability.attribution"].waitForExistence(timeout: 10))
+    XCTAssertEqual(text("media.status"), "Finished")
+    XCTAssertEqual(writes, "Writes: 1")
+  }
+
 }

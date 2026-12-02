@@ -12,6 +12,7 @@ public struct BulkEditResult: Identifiable, Sendable {
 @Observable @MainActor public final class MediaLibrary {
   public let connection: MediaConnection
   public let workspace: MediaWorkspace
+  public let streaming: AvailabilityLibrary
   public var section: LibrarySection = .feed
   public var preferences = FeedPreferences() {
     didSet {
@@ -45,19 +46,39 @@ public struct BulkEditResult: Identifiable, Sendable {
   private var nextEpisodes: [MediaItem] = []
   private var sourceRows: [SourceIdentity: CoreRow] = [:]
   public init(connection: MediaConnection, workspace: MediaWorkspace, now: @autoclosure @escaping () -> Date = Date(), calendar: Calendar = .current, defaults: UserDefaults? = nil) {
+    self.streaming = AvailabilityLibrary(connection: connection, workspace: workspace)
     self.connection = connection; self.workspace = workspace; self.clock = now; self.calendar = calendar; self.defaults = defaults
     if let data = defaults?.data(forKey: "feed." + connection.identity.storageKey), data.count <= 32 * 1024,
       let saved = try? JSONDecoder().decode(FeedPreferences.self, from: data) { preferences = saved }
   }
   public var cards: [FeedCard] {
-    FeedPolicy.cards(items: visible + nextEpisodes, sources: sources, preferences: preferences, now: now, calendar: calendar)
+    FeedPolicy.cards(items: visible + nextEpisodes, sources: sources, preferences: preferences, now: now, calendar: calendar).filter { matchesAvailability($0.identity) }
   }
   public var matchingItems: [MediaItem] {
     let sourceMap = Dictionary(uniqueKeysWithValues: sources.map { ($0.identity, $0) })
     return visible.filter { item in
       let source = item.source ?? (item.identity.kind == .tvShow ? SourceIdentity(kind: .tvShow, id: item.identity.id) : nil)
-      return FeedPolicy.matches(item, source: source.flatMap { sourceMap[$0] }, preferences: preferences)
+      return FeedPolicy.matches(item, source: source.flatMap { sourceMap[$0] }, preferences: preferences) && matchesAvailability(item.identity)
     }
+  }
+  public var availabilityRegions: [AvailabilityRegion] { streaming.regions }
+  public var availabilityProviders: [AvailabilityProvider] { streaming.providers }
+  public func availabilityState(for id: MediaIdentity) -> AvailabilityState {
+    let identity = id.kind == .tvEpisode && records[id]?.item.source?.kind == .tvShow
+      ? MediaIdentity(kind: .tvShow, id: records[id]!.item.source!.id) : id
+    return streaming.state(for: identity, region: preferences.availability?.region, now: now)
+  }
+  private func matchesAvailability(_ id: MediaIdentity) -> Bool {
+    guard let filter = preferences.availability, !filter.providerIDs.isEmpty || !filter.offerTypes.isEmpty else { return true }
+    guard filter.region != nil else { return false }
+    return availabilityState(for: id).matches(providerIDs: filter.providerIDs, offerTypes: filter.offerTypes)
+  }
+  @discardableResult public func selectAvailabilityRegion(_ id: String?) async -> Bool {
+    guard let id else { preferences.availability = nil; return true }
+    guard streaming.regions.contains(where: { $0.id == id }), await streaming.requestCountry(id, now: now) else { return false }
+    var filter = preferences.availability ?? AvailabilityPreferences(); filter.region = id
+    preferences.availability = filter
+    return true
   }
   public func opened(_ id: MediaIdentity) { review = id }
   public func leaveUnchanged() { review = nil }
@@ -72,13 +93,14 @@ public struct BulkEditResult: Identifiable, Sendable {
     message = nil; loading = true
     defer { if generation == current { loading = false } }
     do {
-      let tables = Set((Array(connection.bindings.items.values) + Array(connection.bindings.sources.values)).map(\.table))
+      let tables = Set((Array(connection.bindings.items.values) + Array(connection.bindings.sources.values) + Array(connection.bindings.availability?.records.values ?? Dictionary<String, RecordBinding>().values)).map(\.table))
       let eligible = tables.filter { table in
         connection.session.scopes.contains("tables:read:\(table)") ||
           connection.session.scopes.contains("tables:read:\(table):hub_at")
       }.sorted()
       await workspace.beginRefresh(tables: eligible)
       guard generation == current else { return }
+      await streaming.loadCatalog()
       try await loadSources(generation: current)
       guard generation == current else { return }
       let streams: [MediaQueryStream]
@@ -131,6 +153,10 @@ public struct BulkEditResult: Identifiable, Sendable {
     if replacing { visible = []; nextEpisodes = [] }
     visible.append(contentsOf: page.items); hasMore = page.hasMore; incomplete = page.incomplete || !sourcesComplete
     if section == .feed { try await loadNextEpisodes(generation: generation) }
+    let identities = Set((visible + nextEpisodes).map { item in
+      item.identity.kind == .tvEpisode && item.source?.kind == .tvShow ? MediaIdentity(kind: .tvShow, id: item.source!.id) : item.identity
+    })
+    await streaming.load(identities, region: preferences.availability?.region)
   }
   private func loadNextEpisodes(generation: Int) async throws {
     guard let binding = connection.bindings.items[MediaKind.tvEpisode.rawValue],
@@ -196,6 +222,7 @@ public struct BulkEditResult: Identifiable, Sendable {
       message = "Could not load this item’s current details."; return
     }
     records[id] = record
+    await streaming.load([id], region: preferences.availability?.region)
   }
   public func loadEpisodes(showID: String) async {
     let load = UUID(); episodeLoad = load; episodesShowID = showID

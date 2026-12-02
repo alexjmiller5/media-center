@@ -31,19 +31,32 @@ def _run() -> dict:
     from core.config import Settings
     from core.hub import CachedHub, HubClient, load_state, save_state
     from core.pipeline import run_daily
+    from core.availability_sync import refresh as refresh_availability
 
     def save(cache: dict) -> None:
-        save_state(STATE_FILE, cache)
+        save_state(STATE_FILE, {**cache, "availability": availability_state})
         state.commit()
 
     settings = Settings()
-    hub = CachedHub(
-        HubClient(settings.soma_hub_url, settings.soma_hub_token), load_state(STATE_FILE)
-    )
+    loaded = load_state(STATE_FILE)
+    availability_state = loaded.get("availability", {})
+    client = HubClient(settings.soma_hub_url, settings.soma_hub_token)
+    hub = CachedHub(client, loaded)
     with httpx.Client(
         timeout=30, follow_redirects=True, headers={"User-Agent": "media-center/0.2"}
     ) as http:
-        return run_daily(hub, http, settings, save)
+        result = run_daily(hub, http, settings, save)
+        try:
+            config = client.availability_config()
+            if config and config.get("availability"):
+                result["availability"] = refresh_availability(
+                    client, http, settings.tmdb_api_key, config, availability_state
+                )
+        except Exception as error:
+            result["availability"] = {"failed": 1, "error": type(error).__name__}
+        finally:
+            save(hub.state)
+        return result
 
 
 # Cron slot 3 of the Starter plan's 5 (birthday-reminders, notion-automations

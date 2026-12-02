@@ -328,6 +328,16 @@ public struct PendingApproval: Equatable, Sendable {
         if editable.contains(role) { allowed.insert("tables:patch:\(binding.table):\(column)") }
       }
     }
+    if let availability = bindings.availability {
+      for (role, binding) in availability.records {
+        for (field, column) in binding.fields {
+          columns[binding.table, default: []].insert(column)
+          allowed.insert("tables:read:\(binding.table):\(column)")
+          allowed.insert("catalog:read:\(binding.table):\(column)")
+          if role == "regions" && field == "requestedAt" { allowed.insert("tables:patch:\(binding.table):\(column)") }
+        }
+      }
+    }
     // The offline copy of a YouTube video is read through the files API; that
     // grant belongs to this consumer only while a binding carries the role.
     if bindings.items.values.contains(where: { $0.fields["offlineFile"] != nil }) {

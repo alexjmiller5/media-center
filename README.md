@@ -262,3 +262,27 @@ Channel flag writes contain only `id`, `backfilled` and `updated_at`; they
 never echo the required user-owned `follow` field.
 
 `just ota` adds the verified IPA to the machine’s shared page at `https://<tailnet name>/install/` and returns immediately. Every app is listed together; a newer build replaces its app’s entry and entries expire after 48 hours. Open the page in Safari on the phone with Tailscale connected and tap Install.
+
+## Streaming availability
+
+Connect using the `media-center-streaming` enrollment profile to enable the optional
+streaming catalog. Existing `media-center` connections remain valid; reconnect to
+the streaming profile after installing an updated client to request its read access.
+The operator supplies installation-specific bindings and narrow grants through
+Soma's supported profile configuration. A client only needs the usual Soma URL
+and its own browser-approved device credential.
+
+In Filters, choose a country, then select Subscription, Rent or Buy and optional
+providers. No offer/provider selection includes all supported types/providers.
+Choosing a country explicitly requests daily coverage; the first result can take
+up to 24 hours. A missing observation is unknown, not proof that a title is absent.
+Detail views show the observation time, old/uncertain state and the TMDB watch link.
+Availability is supplied by JustWatch through TMDB and can change after observation.
+These controls never change a title's saved status or watch dates.
+
+The operator reuses the existing daily ingestion job, with a successor scoped
+poller profile and the service-side runtime bindings documented in AGENTS.md.
+Country requests and shared results live in Soma. Provider originals use a dedicated
+retained-file prefix with read/write grants, and successful snapshots are published
+only after complete offer readback and retained evidence. The old names-only
+metadata can coexist while other consumers migrate.

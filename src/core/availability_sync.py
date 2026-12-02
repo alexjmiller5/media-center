@@ -1,0 +1,429 @@
+"""Shared availability ingestion through runtime bindings and the scoped Soma API."""
+
+import json
+import uuid
+from datetime import datetime, timedelta
+
+from core.hub import now_iso
+
+
+class PublicationError(ValueError):
+    """An uncertain or incomplete write must never publish Ready."""
+
+
+def predicate(column, op, value):
+    return {"column": column, "op": op, "value": value}
+
+
+def query(hub, binding, filters, *, order=None, limit=200):
+    body = {
+        "table": binding["table"],
+        "columns": sorted(set(binding["fields"].values())),
+        "filter": {"and": [predicate(binding["fields"]["deletedAt"], "is_null", True), *filters]},
+        "limit": limit,
+    }
+    if order:
+        body["order"] = order
+    out = []
+    cursors = set()
+    for _ in range(10):
+        page = hub.post("/v1/rows/query", body)
+        if not isinstance(page.get("rows"), list):
+            raise PublicationError("Missing query rows")
+        out.extend(page["rows"])
+        cursor = page.get("next_cursor")
+        if cursor is None or limit == 1:
+            return out
+        if cursor in cursors:
+            raise PublicationError("Incomplete query")
+        cursors.add(cursor)
+        body["cursor"] = cursor
+    raise PublicationError("Availability query exceeds bounded window")
+
+
+def _insert(hub, table, rows):
+    for start in range(0, len(rows), 100):
+        result = hub.insert(table, rows[start : start + 100])
+        if result.get("rejected") or set(result.get("inserted", [])) | set(
+            result.get("existing", [])
+        ) != {r["id"] for r in rows[start : start + 100]}:
+            raise PublicationError("Insert not fully acknowledged")
+
+
+def _push(hub, table, rows):
+    for start in range(0, len(rows), 100):
+        result = hub.push(table, rows[start : start + 100])
+        if result.get("rejected") or not isinstance(result.get("upserted"), int):
+            raise PublicationError("Push not fully acknowledged")
+
+
+def _row(binding, values, stamp):
+    fields = binding["fields"]
+    return {**{fields[k]: v for k, v in values.items()}, fields["updatedAt"]: stamp}
+
+
+def _evidence(key, table, target, stamp, detail):
+    return {
+        "id": f"takeout:{key}:{table}:{target}",
+        "from_kind": "takeout",
+        "from_ref": key,
+        "to_kind": table,
+        "to_ref": target,
+        "rel": "evidence_of",
+        "asserted_by": "script:media-center",
+        "detail": json.dumps({"confidence": "high", **detail}),
+        "updated_at": stamp,
+    }
+
+
+def publish(hub, bindings, kind, identifier, region, stamp, normalized, archive_key):
+    """Stage, verify every expected offer, retain proof, then publish. Replays never edit Ready."""
+    if kind not in ("movie", "tv") or normalized["result"] not in (
+        "Ready",
+        "Region Missing",
+        "Error",
+    ):
+        raise PublicationError("Invalid snapshot")
+    if normalized["result"] == "Ready" and not archive_key:
+        raise PublicationError("Ready requires retained source")
+    snapshot, provider, offer = (bindings[k] for k in ("snapshots", "providers", "offers"))
+    sid = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            json.dumps(
+                [kind, identifier, region, stamp, archive_key, normalized["result"]],
+                separators=(",", ":"),
+            ),
+        )
+    )
+    values = {
+        "id": sid,
+        "movieID": identifier if kind == "movie" else None,
+        "showID": identifier if kind == "tv" else None,
+        "region": region,
+        "checkedAt": stamp,
+        "sourceURL": normalized["source_url"],
+    }
+    rows = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
+    if (
+        rows
+        and all(rows[0].get(snapshot["fields"][k]) == v for k, v in values.items())
+        and rows[0].get(snapshot["fields"]["result"]) == normalized["result"]
+    ):
+        return sid
+    initial = "Staging" if normalized["result"] == "Ready" else normalized["result"]
+    _insert(hub, snapshot["table"], [_row(snapshot, {**values, "result": initial}, stamp)])
+    if initial != "Staging":
+        if archive_key:
+            _insert(
+                hub,
+                "provenance",
+                [
+                    _evidence(
+                        archive_key,
+                        snapshot["table"],
+                        sid,
+                        stamp,
+                        {"cue": "Country observation in retained TMDB response"},
+                    )
+                ],
+            )
+        return sid
+    current = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
+    if (
+        len(current) != 1
+        or current[0].get(snapshot["fields"]["result"]) != "Staging"
+        or any(current[0].get(snapshot["fields"][k]) != v for k, v in values.items())
+    ):
+        raise PublicationError("Snapshot changed before publication")
+    providers = [
+        _row(
+            provider,
+            {"id": p["id"], "name": p["name"], "logoPath": p["logo_path"], "checkedAt": stamp},
+            stamp,
+        )
+        for p in normalized["providers"]
+    ]
+    _push(hub, provider["table"], providers)
+    manifest = [
+        {"id": f"{sid}:{p['provider_id']}:{p['offer_type']}", **p} for p in normalized["offers"]
+    ]
+    expected = [
+        _row(
+            offer,
+            {
+                "id": p["id"],
+                "availabilityID": sid,
+                "providerID": p["provider_id"],
+                "offerType": p["offer_type"],
+                "displayPriority": p["display_priority"],
+            },
+            stamp,
+        )
+        for p in manifest
+    ]
+    if len({r["id"] for r in expected}) != len(expected):
+        raise PublicationError("Duplicate expected offers")
+    _insert(hub, offer["table"], expected)
+    actual = query(hub, offer, [predicate(offer["fields"]["availabilityID"], "eq", sid)])
+    keys = [
+        offer["fields"][k]
+        for k in ("id", "availabilityID", "providerID", "offerType", "displayPriority")
+    ]
+
+    def canonical(rows):
+        return sorted(json.dumps({k: r.get(k) for k in keys}, sort_keys=True) for r in rows)
+
+    if canonical(actual) != canonical(expected):
+        raise PublicationError("Incomplete offer readback")
+    proof = [
+        _evidence(
+            archive_key,
+            snapshot["table"],
+            sid,
+            stamp,
+            {
+                "cue": "Complete country offer set from retained TMDB response",
+                "offer_manifest": manifest,
+            },
+        )
+    ]
+    proof += [
+        _evidence(
+            archive_key,
+            provider["table"],
+            p["id"],
+            stamp,
+            {"cue": "Provider metadata in retained TMDB response"},
+        )
+        for p in normalized["providers"]
+    ]
+    proof += [
+        _evidence(
+            archive_key, offer["table"], p["id"], stamp, {"cue": "Offer in retained TMDB response"}
+        )
+        for p in manifest
+    ]
+    _insert(hub, "provenance", proof)
+    previous = current[0][snapshot["fields"]["updatedAt"]]
+    next_stamp = (
+        (datetime.fromisoformat(previous.replace("Z", "+00:00")) + timedelta(milliseconds=1))
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+    _push(
+        hub,
+        snapshot["table"],
+        [
+            {
+                "id": sid,
+                snapshot["fields"]["result"]: "Ready",
+                snapshot["fields"]["updatedAt"]: max(now_iso(), next_stamp),
+            }
+        ],
+    )
+    final = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
+    if len(final) != 1 or final[0].get(snapshot["fields"]["result"]) != "Ready":
+        raise PublicationError("Ready publication not observed")
+    return sid
+
+
+def _retain(hub, prefix, suffix, content):
+    from hashlib import sha256
+
+    key = prefix + suffix + "/" + sha256(content).hexdigest() + ".json"
+    hub.retain_file(key, content)
+    return key
+
+
+def _refresh_countries(hub, http, key, bindings, prefix, stamp):
+    from core import availability
+
+    response = http.get(
+        availability.BASE + "/watch/providers/regions", params={"api_key": key}, timeout=15
+    )
+    response.raise_for_status()
+    data = response.json()
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("results"), list)
+        or not data["results"]
+    ):
+        raise availability.InvalidResponse("Invalid supported countries")
+    countries = {}
+    for row in data["results"]:
+        if not isinstance(row, dict):
+            raise availability.InvalidResponse("Invalid country")
+        code, name = row.get("iso_3166_1"), row.get("english_name")
+        availability._validate_region(code)
+        if not isinstance(name, str) or not name.strip() or code in countries:
+            raise availability.InvalidResponse("Invalid country name or duplicate")
+        countries[code] = name
+    archive = _retain(hub, prefix, "regions/" + stamp[:10], response.content)
+    region = bindings["regions"]
+    _push(
+        hub,
+        region["table"],
+        [_row(region, {"id": code, "name": name}, stamp) for code, name in countries.items()],
+    )
+    _insert(
+        hub,
+        "provenance",
+        [
+            _evidence(
+                archive,
+                region["table"],
+                code,
+                stamp,
+                {"cue": "Supported country in retained TMDB response"},
+            )
+            for code in countries
+        ],
+    )
+    return countries
+
+
+def refresh(hub, http, key, config, state, *, stamp=None):
+    """Daily requested-country coverage. Cache only source catalogs, never snapshot history."""
+    import re
+    from core import availability
+    from core.table_pull import pull_tables
+
+    stamp = stamp or now_iso()
+    bindings = config["availability"]
+    items = config["availabilityItems"]
+    prefix = config["availabilityArchivePrefix"]
+    if not isinstance(prefix, str) or not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)+", prefix):
+        raise ValueError("Invalid archive namespace")
+    required = {
+        "regions": {"id", "name", "requestedAt", "updatedAt", "hubAt", "deletedAt"},
+        "providers": {"id", "name", "logoPath", "checkedAt", "updatedAt", "hubAt", "deletedAt"},
+        "snapshots": {
+            "id",
+            "movieID",
+            "showID",
+            "region",
+            "checkedAt",
+            "result",
+            "sourceURL",
+            "updatedAt",
+            "hubAt",
+            "deletedAt",
+        },
+        "offers": {
+            "id",
+            "availabilityID",
+            "providerID",
+            "offerType",
+            "displayPriority",
+            "updatedAt",
+            "hubAt",
+            "deletedAt",
+        },
+    }
+    for role, fields in required.items():
+        b = bindings[role]
+        if (
+            not fields <= set(b["fields"])
+            or b["fields"]["id"] != "id"
+            or any(
+                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", v)
+                for v in [b["table"], *b["fields"].values()]
+            )
+        ):
+            raise ValueError("Invalid availability bindings")
+    if set(items) != {"movie", "tvShow"}:
+        raise ValueError("Invalid availability item kinds")
+    supported = _refresh_countries(hub, http, key, bindings, prefix, stamp)
+    sources = [bindings["regions"], *items.values()]
+    projection = {b["table"]: sorted(set(b["fields"].values())) for b in sources}
+    if state.get("endpoint") != hub.url:
+        state.clear()
+        state.update({"endpoint": hub.url, "pull": {}, "rows": {}})
+    pulled = pull_tables(hub.url, None, projection, state.get("pull", {}), post=hub.post)
+    for table, change in pulled["changes"].items():
+        rows = {} if change["full"] else state["rows"].get(table, {})
+        for row in change["rows"] + change["tombstones"]:
+            rows[row["id"]] = row
+        state["rows"][table] = rows
+    state["pull"] = pulled["state"]
+    rb = bindings["regions"]
+    rf = rb["fields"]
+    regions = [
+        r["id"]
+        for r in state["rows"][rb["table"]].values()
+        if r["id"] in supported and r.get(rf["requestedAt"]) and not r.get(rf["deletedAt"])
+    ]
+    out = {"ready": 0, "region_missing": 0, "failed": 0, "skipped": 0}
+    sb = bindings["snapshots"]
+    sf = sb["fields"]
+    for role, b in items.items():
+        f = b["fields"]
+        kind = "movie" if role == "movie" else "tv"
+        for row in state["rows"][b["table"]].values():
+            if row.get(f["deletedAt"]) or not (
+                row.get(f["saved"]) or (f.get("follow") and row.get(f["follow"]))
+            ):
+                continue
+            due = []
+            for region in regions:
+                previous = query(
+                    hub,
+                    sb,
+                    [
+                        predicate(sf["movieID" if role == "movie" else "showID"], "eq", row["id"]),
+                        predicate(sf["region"], "eq", region),
+                        predicate(sf["result"], "in", ["Ready", "Region Missing", "Error"]),
+                    ],
+                    order=[
+                        {"column": sf["checkedAt"], "direction": "desc"},
+                        {"column": "id", "direction": "desc"},
+                    ],
+                    limit=1,
+                )
+                if (
+                    previous
+                    and previous[0].get(sf["result"]) != "Error"
+                    and (previous[0].get(sf["checkedAt"]) or "")[:10] == stamp[:10]
+                ):
+                    out["skipped"] += 1
+                else:
+                    due.append(region)
+            if not due:
+                continue
+            data = None
+            archive = None
+            try:
+                raw, data = availability.document(http, kind, row["id"], key)
+                archive = _retain(hub, prefix, f"{kind}/{row['id']}/{stamp[:10]}", raw)
+            except Exception:
+                pass  # Publish an error observation; never replace a prior successful snapshot.
+            for region in due:
+                try:
+                    normalized = (
+                        availability.parse(data, region)
+                        if data is not None and archive is not None
+                        else {"result": "Error", "source_url": None, "providers": [], "offers": []}
+                    )
+                    publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
+                    out[
+                        {"Ready": "ready", "Region Missing": "region_missing", "Error": "failed"}[
+                            normalized["result"]
+                        ]
+                    ] += 1
+                except Exception:
+                    out["failed"] += 1
+                    try:
+                        publish(
+                            hub,
+                            bindings,
+                            kind,
+                            row["id"],
+                            region,
+                            stamp,
+                            {"result": "Error", "source_url": None, "providers": [], "offers": []},
+                            archive,
+                        )
+                    except Exception:
+                        pass  # An unavailable store cannot record the failed attempt; prior Ready survives.
+    return out

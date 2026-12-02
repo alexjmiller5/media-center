@@ -45,7 +45,7 @@ import Observation
     }
     if args.contains("--synthetic") {
       do {
-        synthetic = try SyntheticMediaService()
+        synthetic = try SyntheticMediaService(streaming: args.contains("--synthetic-streaming"))
         if args.contains("--conflicting-writes") { synthetic?.nextWriteError = .conflict }
         if args.contains("--uncertain-writes") { synthetic?.nextWriteError = .uncertain }
         if args.contains("--offline") { synthetic?.offline = true }
@@ -152,7 +152,7 @@ import Observation
   }
   func begin() -> URL? {
     guard let enrollment, let url = URL(string: endpoint) else { error = "Enter your Soma HTTPS address."; return nil }
-    do { error = nil; return try enrollment.begin(endpoint: url, name: "Media Center").url }
+    do { error = nil; return try enrollment.begin(endpoint: url, name: "Media Center", profile: "media-center-streaming").url }
     catch { self.error = "Could not begin secure enrollment. Check the HTTPS address."; return nil }
   }
   func poll() async {

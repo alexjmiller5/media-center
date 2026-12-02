@@ -82,6 +82,17 @@ Mac lists support native keyboard selection. Explicit Save/Unsave on selected
 items applies independent revision-checked patches and reports each rejected
 item; it never changes consumption or source follows. Unconfigured media types
 remain visibly unavailable in filters.
+Streaming uses optional runtime `availability` bindings for regions, providers,
+snapshots and offers. The `media-center-streaming` device profile exposes only
+projected reads and the country's `requestedAt` patch. Explicit country selection
+requests daily coverage; ordinary reads and filter changes never submit that patch.
+Country/provider/offer preferences persist locally without changing watch state.
+The client reads the newest complete successful snapshot for the exact title and
+country, retaining it with an uncertain indicator after a later error/missing-region
+observation. Staging never enters filters. Missing observations remain unknown;
+empty successful offer sets mean no returned subscription/rent/buy offers. Detail
+views show observation time, 24-hour staleness, the TMDB watch link and JustWatch
+attribution. Existing connections without availability bindings keep working.
 There is no analytics SDK or mobile notification permission.
 
 ### Env vars
@@ -89,7 +100,7 @@ There is no analytics SDK or mobile notification permission.
 | Var | Purpose |
 |---|---|
 | `SOMA_HUB_URL` | Base URL of the soma hub API |
-| `SOMA_HUB_TOKEN` | The poller's own Soma token, enrolled with the profile in `docs/poller-profile.json` (`media-center-poller-v2`): column reads of exactly the cached columns, `feed_since` patches on `tv_shows`/`feeds`, whole-table writes of the three item tables and `youtube_channels`, and `provenance:create` for the item tables. It cannot read `provenance` |
+| `SOMA_HUB_TOKEN` | The poller's own Soma token. The base profile is documented in `docs/poller-profile.json`; availability deployments use an operator-configured successor with runtime bindings. Base grants include: column reads of exactly the cached columns, `feed_since` patches on `tv_shows`/`feeds`, whole-table writes of the three item tables and `youtube_channels`, and `provenance:create` for the item tables. It cannot read `provenance` |
 | `TMDB_API_KEY` | TMDB v3 API key (show/season lookups) - account-level key, shared with the derivations project since TMDB issues only one v3 key per account |
 | `YOUTUBE_API_KEY` | YouTube Data API v3 key (uploads playlist, video details) |
 
@@ -102,6 +113,7 @@ There is no analytics SDK or mobile notification permission.
 | `core/table_pull.py` | Soma's incremental table-pull helper, vendored verbatim - update by re-copying from the soma repo, never edit |
 | `core/tmdb.py` | TMDB show/season lookups -> `tv_episodes` rows |
 | `core/availability.py` | Strict country-specific TMDB Subscription/Rent/Buy response parser; malformed results fail instead of becoming empty availability |
+| `core/availability_sync.py` | Runtime-bound country catalog and saved/followed-title refresh, retained source originals, complete offer readback and sealed Ready publication |
 | `core/youtube.py` | Uploads-playlist paging, video durations, channel resolution -> `youtube_videos` rows |
 | `core/feeds.py` | RSS, link scraping, Bluesky and Chrome dispatch -> `articles` rows |
 | `core/bluesky.py` | Public author-feed pagination, DID-based post IDs and original content |
@@ -292,6 +304,40 @@ broad-read credential can do.
 authorization with exactly the profile's grants.
 Table schemas and conventions are documented in
 the `soma-map` skill - read it before adding a column or a new source table.
+
+## Shared availability contract
+
+The same daily job reads optional availability configuration from its own Soma
+profile (`config.namespace = "media-center-poller"`). `bindings.availability`
+contains four `RecordBinding` objects (`regions`, `providers`, `snapshots`, `offers`);
+`availabilityItems` binds `movie` and `tvShow` source catalogs (`id`, `saved`, optional
+`follow` plus timestamps/deletion). `availabilityArchivePrefix` is the granted
+retained-file namespace. These are service-side state, never user schemas in code.
+The region binding supplies `id`, `name`, `requestedAt` and engine timestamps;
+provider bindings supply `id`, `name`, `logoPath`, `checkedAt` and timestamps;
+snapshot bindings supply `id`, `movieID`, `showID`, `region`, `checkedAt`, `result`,
+`sourceURL` and timestamps; offer bindings supply `id`, `availabilityID`, `providerID`,
+`offerType`, `displayPriority` and timestamps. Native read bindings may omit unused
+provider logo/time and snapshot/offer update timestamps.
+
+The operator grants only required projected source reads, writes/reads of these
+four metadata tables, `provenance:create` for each metadata table and file
+read/write for the configured prefix. The poller retains and independently reads
+back the exact upstream bytes before writing evidence. New snapshots stage under
+an idempotent UUID derived from media, country, observation time, result and source
+key. Offer identity is snapshot ID + provider ID + offer type. A snapshot's
+`evidence_of` edge carries a logical `offer_manifest` array (`id`, `provider_id`,
+`offer_type`, `display_priority`); catalog publication checks require unique IDs
+and exact equality to the stored live offer set. Provider/offer/country edges use
+the same retained original. Ready publication uses a strictly newer update stamp
+and requires readback; uncertainty never retries a Ready update blindly.
+Country-list refresh patches source-owned fields only, preserving request times.
+Only requested, currently supported countries and saved movies or saved/followed
+shows are refreshed. Snapshots/offers remain on the hub; the volume cache holds
+only incremental source catalogs, not growing availability history. A same-UTC-day
+success or missing-region result is reused; failed attempts can retry on the next
+run. The absence of optional configuration leaves the base ingestion unchanged.
+No new cron or inbound endpoint is provisioned.
 
 ## Credential provisioning
 

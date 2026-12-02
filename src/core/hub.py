@@ -52,6 +52,30 @@ class HubClient:
         resp.raise_for_status()
         return resp.json()
 
+    def availability_config(self) -> dict | None:
+        response = self._http.get(f"{self.url}/v1/consumer/config", headers=self._headers)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        data = response.json()
+        config = data.get("config", {})
+        if config.get("namespace") != "media-center-poller":
+            raise ValueError("Unexpected poller configuration namespace")
+        return config["bindings"]
+
+    def retain_file(self, key: str, content: bytes) -> None:
+        from urllib.parse import quote
+
+        if key.startswith("/") or any(part in ("", ".", "..") for part in key.split("/")):
+            raise ValueError("Invalid retained file key")
+        url = f"{self.url}/v1/files/{quote(key, safe='/')}"
+        response = self._http.put(url, content=content, headers=self._headers)
+        response.raise_for_status()
+        readback = self._http.get(url, headers=self._headers)
+        readback.raise_for_status()
+        if readback.content != content:
+            raise ValueError("Retained original readback differs")
+
     def push(self, table: str, rows: list[dict]) -> dict:
         if not rows:
             return {"upserted": 0, "rejected": []}

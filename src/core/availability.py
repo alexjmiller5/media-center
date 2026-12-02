@@ -102,8 +102,7 @@ def parse(data: dict, region: str) -> dict:
     }
 
 
-def fetch(http: httpx.Client, kind: str, identifier: str, key: str, region: str) -> dict:
-    _validate_region(region)
+def document(http: httpx.Client, kind: str, identifier: str, key: str) -> tuple[bytes, dict]:
     if (
         kind not in ("movie", "tv")
         or not isinstance(identifier, str)
@@ -126,4 +125,10 @@ def fetch(http: httpx.Client, kind: str, identifier: str, key: str, region: str)
         raise InvalidResponse("Invalid source JSON") from None
     if not isinstance(data, dict) or str(data.get("id")) != identifier:
         raise InvalidResponse("Source identity mismatch")
+    return response.content, data
+
+
+def fetch(http: httpx.Client, kind: str, identifier: str, key: str, region: str) -> dict:
+    _validate_region(region)
+    _, data = document(http, kind, identifier, key)
     return parse(data, region)

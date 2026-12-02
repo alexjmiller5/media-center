@@ -2,7 +2,8 @@ import Foundation
 
 public enum AvailabilityResult: String, Codable, Sendable { case staging = "Staging", ready = "Ready", regionMissing = "Region Missing", error = "Error" }
 public enum AvailabilityOfferType: String, CaseIterable, Codable, Sendable { case subscription = "Subscription", rent = "Rent", buy = "Buy" }
-public struct AvailabilityOffer: Codable, Equatable, Sendable {
+public struct AvailabilityOffer: Codable, Equatable, Identifiable, Sendable {
+  public var id: String { providerID + ":" + type.rawValue }
   public let providerID: String
   public let providerName: String
   public let type: AvailabilityOfferType
@@ -43,4 +44,19 @@ public enum AvailabilityPolicy {
     let ready = candidates.first { $0.result == .ready }
     return AvailabilityState(snapshot: ready, stale: ready.map { now.timeIntervalSince($0.checkedAt) >= 86400 } ?? false, uncertain: candidates.first.map { $0.result != .ready } ?? true)
   }
+}
+
+public struct AvailabilityPreferences: Codable, Equatable, Sendable {
+  public var region: String?
+  public var providerIDs: Set<String> = []
+  public var offerTypes: Set<AvailabilityOfferType> = []
+  public init(region: String? = nil) { self.region = region }
+}
+public struct AvailabilityRegion: Identifiable, Sendable {
+  public let id: String
+  public let name: String
+}
+public struct AvailabilityProvider: Identifiable, Sendable {
+  public let id: String
+  public let name: String
 }

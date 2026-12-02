@@ -57,14 +57,33 @@ public enum BindingError: Error, Equatable {
   case unsupportedIdentity(String)
   case invalidStatusMapping(String)
 }
+public struct AvailabilityBindings: Codable, Equatable, Sendable {
+  public var regions: RecordBinding
+  public var providers: RecordBinding
+  public var snapshots: RecordBinding
+  public var offers: RecordBinding
+  public init(regions: RecordBinding, providers: RecordBinding, snapshots: RecordBinding, offers: RecordBinding) {
+    self.regions = regions; self.providers = providers; self.snapshots = snapshots; self.offers = offers
+  }
+  public var records: [String: RecordBinding] { ["regions": regions, "providers": providers, "snapshots": snapshots, "offers": offers] }
+  public static let required: [String: [String]] = [
+    "regions": ["id", "name", "requestedAt", "updatedAt", "hubAt", "deletedAt"],
+    "providers": ["id", "name", "deletedAt"],
+    "snapshots": ["id", "movieID", "showID", "region", "checkedAt", "result", "sourceURL", "deletedAt"],
+    "offers": ["id", "availabilityID", "providerID", "offerType", "displayPriority", "deletedAt"]
+  ]
+}
 public struct MediaBindings: Codable, Equatable, Sendable {
   public var items: [String: RecordBinding]
   public var sources: [String: RecordBinding]
-  public init(items: [String: RecordBinding], sources: [String: RecordBinding]) {
+  public var availability: AvailabilityBindings?
+  public init(items: [String: RecordBinding], sources: [String: RecordBinding], availability: AvailabilityBindings? = nil) {
     self.items = items
     self.sources = sources
+    self.availability = availability
   }
   public func validate(scopes: Set<String>, metadata: [String: [PropertyMetadata]]) throws {
+    try validateAvailability(scopes: scopes, metadata: metadata)
     for (role, binding) in items {
       guard MediaKind(rawValue: role) != nil else { throw BindingError.invalidRole(role) }
       try validate(
@@ -84,6 +103,12 @@ public struct MediaBindings: Codable, Equatable, Sendable {
         binding, role: role,
         required: ["id", "title", "follow", "feedSince", "updatedAt", "hubAt", "deletedAt"],
         scopes: scopes, metadata: metadata)
+    }
+  }
+  private func validateAvailability(scopes: Set<String>, metadata: [String: [PropertyMetadata]]) throws {
+    guard let availability else { return }
+    for (role, binding) in availability.records {
+      try validate(binding, role: "availability." + role, required: AvailabilityBindings.required[role]!, scopes: scopes, metadata: metadata)
     }
   }
   private func validate(
@@ -106,6 +131,9 @@ public struct MediaBindings: Codable, Equatable, Sendable {
       "season": ["int"], "episode": ["int"], "isShort": ["bool"], "sourceID": text.union(["ref"]),
       "url": text, "imageURL": text, "tags": ["multi_select"], "note": text,
       "offlineFile": ["json"], "seriesStatus": ["text", "select"],
+      "name": text, "requestedAt": ["datetime"], "checkedAt": ["datetime"], "region": ["text"],
+      "movieID": ["ref", "text"], "showID": ["ref", "text"], "availabilityID": ["ref", "text"], "providerID": ["ref", "text"],
+      "result": ["select"], "offerType": ["select"], "displayPriority": ["int"], "sourceURL": ["url", "text"],
     ]
     // A newer service configuration may bind roles this client does not read yet. They are
     // skipped here; enrollment still refuses any edit grant for them.

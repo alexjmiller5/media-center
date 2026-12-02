@@ -67,6 +67,7 @@ struct MediaDetailView: View {
           if model.synthetic != nil && openedExternal { Button("Return to Media Center") { showReview = true; openedExternal = false }.accessibilityIdentifier("synthetic.return") }
           #endif
         }
+        if identity.kind == .movie || identity.kind == .tvShow { StreamingAvailabilityView(library: library, identity: identity) }
         if identity.kind == .tvShow {
           Text("Episodes").font(.title2.bold())
           ForEach(Array(Set(library.episodes.compactMap(\.season))).sorted(), id: \.self) { season in

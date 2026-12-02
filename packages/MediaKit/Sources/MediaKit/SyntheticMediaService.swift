@@ -15,7 +15,7 @@ import Observation
   public private(set) var writeAttempts = 0
   public private(set) var tables: [String: [CoreRow]] = [:]
   private var captures: [String: CaptureReceipt] = [:]
-  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000)) throws {
+  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000), streaming: Bool = false) throws {
     self.now = now
     let statuses: [String: ConsumptionState] = ["Unseen": .notStarted, "Next": .priority, "Watching": .inProgress, "Finished": .finished, "Abandoned": .gaveUp, "Some watched": .watchedParts]
     let common = ["id":"id", "title":"heading", "status":"state", "saved":"kept", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at", "release":"released", "url":"link", "consumedAt":"completed", "note":"notes", "tags":"labels"]
@@ -24,31 +24,40 @@ import Observation
     var episodes = articles; episodes["season"] = "season"; episodes["episode"] = "number"; episodes["duration"] = "minutes"
     var series = common; series["seriesStatus"] = "production"
     let source = ["id":"id", "title":"heading", "follow":"followed", "feedSince":"since", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at"]
-    let bindings = MediaBindings(items: [
+    var bindings = MediaBindings(items: [
       "article": .init(table: "reads", fields: articles, statuses: statuses),
       "youtubeVideo": .init(table: "videos", fields: videos, statuses: statuses, durationUnit: .seconds),
       "tvShow": .init(table: "series", fields: series, statuses: statuses),
       "tvEpisode": .init(table: "episodes", fields: episodes, statuses: statuses, durationUnit: .minutes)
     ], sources: ["feed": .init(table: "publishers", fields: source), "youtubeChannel": .init(table: "channels", fields: source), "tvShow": .init(table: "series", fields: source)])
+    if streaming {
+      let engine = ["id":"id", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at"]
+      func binding(_ table: String, _ fields: [String: String]) -> RecordBinding { .init(table: table, fields: engine.merging(fields) { _, new in new }) }
+      bindings.availability = AvailabilityBindings(
+        regions: binding("countries", ["name":"label", "requestedAt":"requested"]),
+        providers: binding("suppliers", ["name":"label"]),
+        snapshots: binding("observations", ["movieID":"film", "showID":"series", "region":"country", "checkedAt":"seen", "result":"result", "sourceURL":"link"]),
+        offers: binding("stream_offers", ["availabilityID":"observation", "providerID":"supplier", "offerType":"kind", "displayPriority":"priority"]))
+    }
     var metadata: [String: [PropertyMetadata]] = [:]
     var scopes = Set<String>()
-    for binding in Array(bindings.items.values) + Array(bindings.sources.values) {
+    for binding in Array(bindings.items.values) + Array(bindings.sources.values) + Array(bindings.availability?.records.values ?? Dictionary<String, RecordBinding>().values) {
       for (role, column) in binding.fields {
         scopes.insert("tables:read:\(binding.table):\(column)")
         scopes.insert("catalog:read:\(binding.table):\(column)")
-        let editable = ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince"].contains(role)
+        let editable = ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince", "requestedAt"].contains(role)
         if editable { scopes.insert("tables:patch:\(binding.table):\(column)") }
         let type: String
         switch role {
-        case "status": type = "select"
+        case "status", "result", "offerType": type = "select"
         case "saved", "follow", "isShort": type = "bool"
-        case "sourceID": type = "ref"
+        case "sourceID", "movieID", "showID", "availabilityID", "providerID": type = "ref"
         case "tags": type = "multi_select"
-        case "season", "episode", "duration": type = "int"
+        case "season", "episode", "duration", "displayPriority": type = "int"
         case "offlineFile": type = "json"
         case "consumedAt": type = "date"
         case "release": type = ["series", "episodes"].contains(binding.table) ? "date" : "datetime"
-        case "updatedAt", "hubAt", "deletedAt", "feedSince": type = "datetime"
+        case "updatedAt", "hubAt", "deletedAt", "feedSince", "requestedAt", "checkedAt": type = "datetime"
         default: type = "text"
         }
         if metadata[binding.table, default: []].contains(where: { $0.column == column }) { continue }
@@ -92,6 +101,15 @@ import Observation
     }
     tables["publishers"] = [sourceRow("publisher-one", "Field Notes")]
     tables["channels"] = [sourceRow("channel-one", "Low Tide Studio")]
+    if streaming {
+      let stamp = FeedQueryPlan.timestamp(now)
+      let engine: CoreRow = ["updated_at": .string(stamp), "hub_at": .null, "deleted_at": .null]
+      func extra(_ fields: CoreRow) -> CoreRow { engine.merging(fields) { _, value in value } }
+      tables["countries"] = [extra(["id": .string("US"), "label": .string("United States"), "requested": .null]), extra(["id": .string("GB"), "label": .string("United Kingdom"), "requested": .null])]
+      tables["suppliers"] = [extra(["id": .string("8"), "label": .string("Synthetic Stream")])]
+      tables["observations"] = ["US", "GB"].map { country in extra(["id": .string("snapshot-" + country), "film": .null, "series": .string("show-one"), "country": .string(country), "seen": .string(stamp), "result": .string("Ready"), "link": .string("https://www.themoviedb.org/tv/1/watch")]) }
+      tables["stream_offers"] = ["US", "GB"].map { country in extra(["id": .string("offer-" + country), "observation": .string("snapshot-" + country), "supplier": .string("8"), "kind": .string(country == "US" ? "Subscription" : "Rent"), "priority": .number(1)]) }
+    }
   }
   public func query(_ query: RowQuery) async throws -> RowPage {
     if offline { throw HubError.unavailable }
