@@ -21,7 +21,7 @@ import XCTest
   private func press(_ identifier: String) {
     let button: XCUIElement
     #if os(macOS)
-    button = identifier.hasPrefix("item.") ? media(identifier) : identifier.hasPrefix("filter.") ? ui.checkBoxes[identifier] : ui.buttons[identifier]
+    button = identifier.hasPrefix("item.") ? media(identifier) : identifier.hasPrefix("filter.") ? ui.switches[identifier] : ui.buttons[identifier]
     #else
     button = identifier.hasPrefix("filter.") ? ui.switches[identifier] : identifier.hasPrefix("nav.") ? ui.tabBars.buttons[String(identifier.dropFirst(4)).capitalized] : ui.buttons[identifier]
     #endif
@@ -50,6 +50,11 @@ import XCTest
       XCTAssertTrue(button.isSelected, identifier)
     } else { button.tap() }
     #endif
+    if identifier == "feed.filters" {
+      let done = ui.buttons["filters.done"]
+      for _ in 0..<2 where !done.waitForExistence(timeout: 3) { button.tap() }
+      XCTAssertTrue(done.waitForExistence(timeout: 10), "Filters must open before interacting with the form")
+    }
   }
   private func media(_ id: String) -> XCUIElement {
     #if os(macOS)
@@ -60,9 +65,12 @@ import XCTest
   }
   private func reveal(_ element: XCUIElement) {
     #if os(macOS)
-    let scroll = ui.scrollViews.containing(.any, identifier: element.identifier).firstMatch
-    if scroll.exists {
-      for _ in 0..<12 where !element.isHittable { scroll.scroll(byDeltaX: 0, deltaY: -200) }
+    let scroll = ui.sheets.scrollViews.firstMatch
+    if scroll.exists && scroll.descendants(matching: .any)[element.identifier].exists {
+      for _ in 0..<12 {
+        if element.exists && element.isHittable && scroll.frame.contains(element.frame) { break }
+        scroll.scroll(byDeltaX: 0, deltaY: -200)
+      }
     }
     #endif
     #if os(iOS)
@@ -183,7 +191,7 @@ import XCTest
   func testUnconfiguredMediaTypesAreUnavailable() {
     press("feed.filters")
     #if os(macOS)
-    let movie = ui.checkBoxes["filter.movie"]
+    let movie = ui.switches["filter.movie"]
     #else
     let movie = ui.switches["filter.movie"]
     #endif
@@ -383,11 +391,12 @@ import XCTest
     press("feed.filters")
     #if os(macOS)
     let country = app.popUpButtons["availability.country"].firstMatch
-    XCTAssertTrue(country.waitForExistence(timeout: 10)); reveal(country); country.tap()
-    app.menuItems["United States"].firstMatch.tap()
+    reveal(country); country.tap()
+    let choice = app.menuItems["United States"].firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
     #else
     let country = app.buttons["availability.country"].firstMatch
-    XCTAssertTrue(country.waitForExistence(timeout: 10)); reveal(country); country.tap()
+    reveal(country); country.tap()
     app.buttons["United States"].firstMatch.tap()
     #endif
     press("filter.availability.Subscription")

@@ -37,7 +37,7 @@ struct MediaCenterRoot: View {
           if model.starting { ProgressView() }
         }.padding(32).frame(maxWidth: 480).frame(maxWidth: .infinity) }.defaultScrollAnchor(.center)
       }
-    }.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+    }.safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
       #if DEBUG
       if let fixture = model.startupFixture {
         VStack(alignment: .trailing) {
