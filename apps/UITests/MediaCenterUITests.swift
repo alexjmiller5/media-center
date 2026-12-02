@@ -75,10 +75,24 @@ import XCTest
     #endif
     #if os(iOS)
     for _ in 0..<12 {
-      if element.exists && element.isHittable { return }
-      ui.swipeUp()
+      if element.exists && element.isHittable &&
+        (ui.navigationBars.buttons[element.identifier].exists || ui.tabBars.buttons[element.identifier].exists) { return }
+      let top = (ui.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? ui.frame.minY) + 8
+      let bottom = min(ui.frame.maxY - 20, ui.tabBars.firstMatch.exists ? ui.tabBars.firstMatch.frame.minY - 8 : ui.frame.maxY - 20)
+      let frame = element.exists ? element.frame : .zero
+      let fits = frame.height <= bottom - top
+        ? frame.minY >= top && frame.maxY <= bottom
+        : frame.midY >= top && frame.midY <= bottom
+      if element.exists && element.isHittable && fits { return }
+      // Keep drags inside visible content; full-screen swipes can hide a row under the navigation bar.
+      let upper = top + (bottom - top) * 0.3
+      let lower = top + (bottom - top) * 0.7
+      let towardEarlier = element.exists && frame.minY < top
+      let start = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: ui.frame.midX, dy: towardEarlier ? upper : lower))
+      let end = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: ui.frame.midX, dy: towardEarlier ? lower : upper))
+      start.press(forDuration: 0.1, thenDragTo: end)
     }
-    XCTAssertTrue(element.isHittable)
+    XCTAssertTrue(element.isHittable, "Control must be reachable in visible content: \(element.identifier)")
     #endif
     XCTAssertTrue(element.waitForExistence(timeout: 10))
   }
@@ -397,7 +411,8 @@ import XCTest
     #else
     let country = app.buttons["availability.country"].firstMatch
     reveal(country); country.tap()
-    app.buttons["United States"].firstMatch.tap()
+    let choice = app.buttons["United States"].firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
     #endif
     press("filter.availability.Subscription")
     press("filters.done")

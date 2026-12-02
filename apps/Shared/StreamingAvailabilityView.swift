@@ -79,7 +79,7 @@ struct StreamingAvailabilityView: View {
           }
           Text("Availability data: JustWatch via TMDB.").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("availability.attribution")
         }
-      }.accessibilityIdentifier("availability.details").task(id: library.preferences.availability?.region) {
+      }.task(id: library.preferences.availability?.region) {
         await library.streaming.load([identity], region: library.preferences.availability?.region)
       }
     }
