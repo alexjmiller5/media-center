@@ -59,6 +59,12 @@ import XCTest
     #endif
   }
   private func reveal(_ element: XCUIElement) {
+    #if os(macOS)
+    let scroll = ui.scrollViews.containing(.any, identifier: element.identifier).firstMatch
+    if scroll.exists {
+      for _ in 0..<12 where !element.isHittable { scroll.scroll(byDeltaX: 0, deltaY: -200) }
+    }
+    #endif
     #if os(iOS)
     for _ in 0..<12 {
       if element.exists && element.isHittable { return }
@@ -377,11 +383,11 @@ import XCTest
     press("feed.filters")
     #if os(macOS)
     let country = app.popUpButtons["availability.country"].firstMatch
-    XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
+    XCTAssertTrue(country.waitForExistence(timeout: 10)); reveal(country); country.tap()
     app.menuItems["United States"].firstMatch.tap()
     #else
     let country = app.buttons["availability.country"].firstMatch
-    XCTAssertTrue(country.waitForExistence(timeout: 10)); country.tap()
+    XCTAssertTrue(country.waitForExistence(timeout: 10)); reveal(country); country.tap()
     app.buttons["United States"].firstMatch.tap()
     #endif
     press("filter.availability.Subscription")
