@@ -73,3 +73,30 @@ def test_episode_stills_are_opt_in_and_use_only_tmdb_paths():
         None,
     ]
     assert "still_url" not in tmdb.episode_rows("76479", [episode])[0]
+
+
+def test_capture_identity_checks_exact_title_and_keeps_year_when_toggling_article():
+    queries = []
+
+    def handler(request):
+        assert request.url.path == "/3/search/movie"
+        title = request.url.params["query"]
+        queries.append(title)
+        return httpx.Response(
+            200,
+            json={
+                "results": []
+                if title.startswith("The ")
+                else [
+                    {"title": "Fixture", "release_date": "1995-02-01", "id": 11},
+                    {"title": "Fixture", "release_date": "2009-01-01", "id": 12},
+                    {"title": "Fixture 2", "release_date": "1995-02-01", "id": 13},
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        assert tmdb.capture_identity("movie", "The Fixture (1995)", "KEY", http) == "11"
+        assert queries == ["The Fixture", "Fixture"]
+        assert tmdb.capture_identity("movie", "Fixture", "KEY", http) is None
+        assert tmdb.capture_identity("movie", "The Fixture (2000)", "KEY", http) is None
