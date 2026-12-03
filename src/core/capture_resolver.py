@@ -70,7 +70,11 @@ class CaptureResolver:
         kind = KINDS[category]
         result = save_media(
             self.hub,
-            {**binding, "editable_columns": mapping.values()},
+            {
+                **binding,
+                "editable_columns": mapping.values(),
+                "create_only": category == "podcasts",
+            },
             identity,
             initializer,
             requested,

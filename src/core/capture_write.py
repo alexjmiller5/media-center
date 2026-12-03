@@ -38,10 +38,37 @@ def save_media(hub, binding, identity, initializer, requested_values, *, checkpo
         if row is None:
             new = {k: v for k, v in initializer.items() if k not in reserved}
             new.update(requested_values)
-            new.update(id=identity, updated_at=now_iso())
-            receipt = hub.insert(table, [new])
-            if receipt.get("rejected"):
-                return result("needs_review", reason="insert_rejected")
+            if binding.get("create_only"):
+                policy = binding.get("create_policy")
+                if not policy or new.get("url") != identity:
+                    return result("needs_review", reason="creation_policy_required")
+                values = {
+                    key: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+                    if isinstance(value, (list, dict))
+                    else value
+                    for key, value in new.items()
+                }
+                receipt = hub.post(
+                    "/v1/rows/create",
+                    {
+                        "policy": policy,
+                        "sourceId": identity,
+                        "target": {"kind": "generated", "id": identity},
+                        "updatedAt": now_iso(),
+                        "values": values,
+                    },
+                )
+                if (
+                    receipt.get("id") != identity
+                    or receipt.get("policy") != policy
+                    or receipt.get("kind") not in ("created", "existing")
+                ):
+                    return result("uncertain", reason="invalid_creation_receipt")
+            else:
+                new.update(id=identity, updated_at=now_iso())
+                receipt = hub.insert(table, [new])
+                if receipt.get("rejected"):
+                    return result("needs_review", reason="insert_rejected")
             row = hub.read_row(table, identity, columns)
             if row is None:
                 return result("uncertain", reason="insert_not_observed")

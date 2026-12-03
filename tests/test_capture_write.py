@@ -25,6 +25,18 @@ def fixture(row=None, *, patch_status=200):
                     ]
                 },
             )
+        if path == "/v1/rows/create":
+            identity = body["target"]["id"]
+            rows[identity] = {
+                **body["values"],
+                "id": identity,
+                "deleted_at": None,
+                "updated_at": body["updatedAt"],
+                "hub_at": "hub-revision",
+            }
+            return httpx.Response(
+                200, json={"kind": "created", "id": identity, "policy": body["policy"]}
+            )
         if path == "/v1/rows/insert":
             item = body["rows"][0]
             rows[item["id"]] = {**item, "deleted_at": None, "hub_at": "hub-revision"}
@@ -114,3 +126,21 @@ def test_tombstone_or_forbidden_field_never_mutates():
         assert not any(
             p in ("/v1/rows/insert", "/v1/rows/patch", "/v1/rows/push") for p, _ in calls
         )
+
+
+def test_podcast_creation_uses_only_revision_bound_policy_without_generic_fallback():
+    hub, rows, calls = fixture()
+    url = "https://fixture.invalid/episode"
+    binding = {"table": "media_items", "editable_columns": ["saved"], "create_only": True}
+    initializer = {"url": url, "title": "Episode", "genres": ["Drama"]}
+    assert save_media(hub, binding, url, initializer, {"saved": 1})["state"] == "needs_review"
+    assert [path for path, _ in calls] == ["/v1/rows/pull"]
+    calls.clear()
+    policy = {"id": "fixture", "revision": "a" * 64}
+    result = save_media(hub, {**binding, "create_policy": policy}, url, initializer, {"saved": 1})
+    assert result["state"] == "saved" and rows[url]["saved"] == 1
+    assert [path for path, _ in calls] == ["/v1/rows/pull", "/v1/rows/create", "/v1/rows/pull"]
+    body = calls[1][1]
+    assert body["policy"] == policy and body["sourceId"] == url
+    assert body["target"] == {"kind": "generated", "id": url}
+    assert body["values"] == {"url": url, "title": "Episode", "genres": '["Drama"]', "saved": 1}
