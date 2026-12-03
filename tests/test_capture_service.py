@@ -185,3 +185,58 @@ def test_gateway_accepts_only_soma_envelope_and_keeps_receipt_key_across_rotatio
     }
     with pytest.raises(NotFound):
         gateway_request(replacement, "Bearer replacement-secret", {**read, "subject": "b" * 64})
+
+
+def test_saved_history_import_preserves_legacy_receipt_and_rejects_conflicts_without_replay():
+    from core.capture_service import restore_saved_receipts
+
+    store, service, caller = fixture(lambda *a, **k: pytest.fail("must not replay"))
+    namespace = CONFIG["gateway"]["namespace"]
+    from hashlib import sha256
+    import json
+
+    key = (
+        "media-capture:"
+        + sha256(
+            json.dumps([namespace, caller["subject"], RID], separators=(",", ":")).encode()
+        ).hexdigest()
+    )
+    job = {
+        "request": REQUEST,
+        "encoded": json.dumps(REQUEST, sort_keys=True, separators=(",", ":")),
+        "allowed_fields": ["saved", "status"],
+        "phase": "writing",
+        "state": "saved",
+        "item": {"kind": "movie", "id": "film"},
+        "resolution": {
+            "table": "movies",
+            "identity": "film",
+            "kind": "movie",
+            "values": {"saved": 1},
+        },
+    }
+    record = {"key": key, "value": job}
+    assert restore_saved_receipts(store, [record]) == {"imported": 1, "existing": 0}
+    assert restore_saved_receipts(store, [record]) == {"imported": 0, "existing": 1}
+    assert service.process(caller, RID) == {
+        "request_id": RID,
+        "state": "saved",
+        "item": job["item"],
+    }
+    with pytest.raises(ValueError):
+        restore_saved_receipts(store, [{**record, "value": {**job, "state": "processing"}}])
+    with pytest.raises(Conflict):
+        restore_saved_receipts(
+            store,
+            [
+                {
+                    **record,
+                    "value": {
+                        **job,
+                        "item": {"kind": "movie", "id": "other"},
+                        "resolution": {**job["resolution"], "identity": "other"},
+                    },
+                }
+            ],
+        )
+    assert store == {key: job}

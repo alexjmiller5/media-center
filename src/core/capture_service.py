@@ -120,22 +120,7 @@ class CaptureService:
 
     def submit(self, caller, request):
         self._client(caller)
-        if (
-            not isinstance(request, dict)
-            or set(request) - {"request_id", "input", "intent", "fields"}
-            or request.get("intent") not in ("save", "record_consumption")
-            or not isinstance(request.get("input"), dict)
-            or len(request["input"]) != 1
-            or set(request["input"]) - {"text", "url"}
-            or not all(isinstance(v, str) and v.strip() for v in request["input"].values())
-            or not isinstance(request.get("fields", {}), dict)
-            or not set(request.get("fields", {})).issubset(caller["allowed_fields"])
-            or (request["intent"] == "save" and "saved" not in caller["allowed_fields"])
-        ):
-            raise ValueError("Invalid restricted media request")
-        encoded = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        if len(encoded.encode()) > 65536:
-            raise ValueError("Capture too large")
+        encoded = _encode_request(request, caller["allowed_fields"])
         key = self._key(caller, request.get("request_id"))
         old = self.store.get(key)
         if old:
@@ -231,6 +216,26 @@ class CaptureService:
         return actual == expected
 
 
+def _encode_request(request, allowed_fields):
+    if (
+        not isinstance(request, dict)
+        or set(request) - {"request_id", "input", "intent", "fields"}
+        or request.get("intent") not in ("save", "record_consumption")
+        or not isinstance(request.get("input"), dict)
+        or len(request["input"]) != 1
+        or set(request["input"]) - {"text", "url"}
+        or not all(isinstance(v, str) and v.strip() for v in request["input"].values())
+        or not isinstance(request.get("fields", {}), dict)
+        or not set(request.get("fields", {})).issubset(allowed_fields)
+        or (request["intent"] == "save" and "saved" not in allowed_fields)
+    ):
+        raise ValueError("Invalid restricted media request")
+    encoded = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode()) > 65536:
+        raise ValueError("Capture too large")
+    return encoded
+
+
 def gateway_request(service, authorization, envelope):
     """Accept the existing delegated request format on the owning service."""
     if not isinstance(envelope, dict) or envelope.get("action") not in ("submit", "get"):
@@ -245,3 +250,59 @@ def gateway_request(service, authorization, envelope):
     if submit:
         return service.submit(caller, envelope[argument])
     return service.receipt(caller, envelope[argument])
+
+
+def restore_saved_receipts(store, records):
+    """Restore verified owner exports in the serialized operator context."""
+    if not isinstance(records, list) or not 1 <= len(records) <= 20:
+        raise ValueError("Invalid receipt import batch")
+    pending = {}
+    seen = set()
+    existing = 0
+    for record in records:
+        if not isinstance(record, dict) or set(record) != {"key", "value"}:
+            raise ValueError("Invalid receipt import record")
+        key, job = record["key"], record["value"]
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"media-capture:[0-9a-f]{64}", key)
+            or key in seen
+            or not isinstance(job, dict)
+            or set(job)
+            != {"allowed_fields", "encoded", "item", "phase", "request", "resolution", "state"}
+            or job["state"] != "saved"
+            or job["phase"] != "writing"
+        ):
+            raise ValueError("Only completed saved history can be imported")
+        seen.add(key)
+        fields, item, resolution = job["allowed_fields"], job["item"], job["resolution"]
+        if (
+            not isinstance(fields, list)
+            or not all(isinstance(field, str) and field in FIELDS for field in fields)
+            or len(fields) != len(set(fields))
+            or _encode_request(job["request"], fields) != job["encoded"]
+            or not _uuid(job["request"].get("request_id"))
+            or not isinstance(item, dict)
+            or set(item) != {"kind", "id"}
+            or item["kind"] not in KINDS.values()
+            or not isinstance(item["id"], str)
+            or not item["id"]
+            or not isinstance(resolution, dict)
+            or set(resolution) != {"table", "identity", "kind", "values"}
+            or resolution["identity"] != item["id"]
+            or resolution["kind"] != item["kind"]
+            or not isinstance(resolution["table"], str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", resolution["table"])
+            or not isinstance(resolution["values"], dict)
+        ):
+            raise ValueError("Invalid saved receipt evidence")
+        before = store.get(key)
+        if before is None:
+            pending[key] = deepcopy(job)
+        elif before != job:
+            raise Conflict("Saved receipt import conflict")
+        else:
+            existing += 1
+    for key, job in pending.items():
+        store[key] = job
+    return {"imported": len(pending), "existing": existing}
