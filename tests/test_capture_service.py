@@ -1,0 +1,141 @@
+"""Restricted service receipts preserve request identity and uncertain outcomes."""
+
+from copy import deepcopy
+from hashlib import sha256
+
+import pytest
+
+from core.capture_service import CaptureService, Conflict, Unauthorized, NotFound
+
+RID = "11111111-1111-4111-8111-111111111111"
+REQUEST = {"request_id": RID, "input": {"text": "save a synthetic movie"}, "intent": "save"}
+CONFIG = {
+    "gateway": {
+        "hash": sha256(b"fixture-secret").hexdigest(),
+        "namespace": "legacy-gateway",
+        "categories": ["movies"],
+        "fields": ["saved", "status"],
+    }
+}
+
+
+def fixture(resolver=None, read=None):
+    store = {}
+    service = CaptureService(store, deepcopy(CONFIG), resolver=resolver, read_row=read)
+    caller = service.authenticate(
+        "Bearer fixture-secret", {"subject": "a" * 64, "allowed_fields": ["saved", "status"]}
+    )
+    return store, service, caller
+
+
+def test_accept_duplicate_and_saved_receipt_are_exact_and_never_replay():
+    calls = []
+
+    def resolve(request, categories, fields, checkpoint):
+        calls.append(request)
+        assert categories == ["movies"] and fields == ["saved", "status"]
+        checkpoint(
+            {"table": "movies", "identity": "fixture-film", "values": {"saved": 1}, "kind": "movie"}
+        )
+        return {
+            "state": "saved",
+            "item": {"kind": "movie", "id": "fixture-film"},
+            "revision": {"updated_at": "r", "hub_at": "r"},
+        }
+
+    store, service, caller = fixture(resolve)
+    assert service.submit(caller, REQUEST) == {"request_id": RID, "state": "received"}
+    assert service.submit(caller, REQUEST)["state"] == "received"
+    result = service.process(caller, RID)
+    assert result == {
+        "request_id": RID,
+        "state": "saved",
+        "item": {"kind": "movie", "id": "fixture-film"},
+    }
+    assert service.process(caller, RID) == service.receipt(caller, RID) == result
+    assert len(calls) == 1
+    with pytest.raises(Conflict):
+        service.submit(caller, {**REQUEST, "intent": "record_consumption"})
+    assert len(store) == 1
+
+
+def test_gateway_subject_permissions_and_revocation_cannot_escape():
+    store, service, caller = fixture()
+    service.submit(caller, REQUEST)
+    with pytest.raises(Unauthorized):
+        service.authenticate("Bearer wrong", {"subject": "a" * 64, "allowed_fields": ["saved"]})
+    with pytest.raises(Unauthorized):
+        service.authenticate(
+            "Bearer fixture-secret", {"subject": "a" * 64, "allowed_fields": ["note"]}
+        )
+    with pytest.raises(NotFound):
+        service.receipt({**caller, "subject": "b" * 64}, RID)
+    service.gateways["gateway"]["revoked"] = True
+    with pytest.raises(Unauthorized):
+        service.process(caller, RID)
+    with pytest.raises(Unauthorized):
+        service.receipt(caller, RID)
+
+
+def test_uncertain_primary_write_only_reconciles_full_values_never_replays():
+    calls = []
+
+    def interrupted(request, categories, fields, checkpoint):
+        calls.append(True)
+        checkpoint(
+            {
+                "table": "movies",
+                "identity": "fixture-film",
+                "values": {"saved": 1, "status": "Finished"},
+                "kind": "movie",
+            }
+        )
+        raise SystemExit("interrupted after write")
+
+    store, service, caller = fixture(
+        interrupted,
+        lambda table, identity, columns: {
+            "id": identity,
+            "deleted_at": None,
+            "saved": 1,
+            "status": "Not Started",
+        },
+    )
+    service.submit(caller, REQUEST)
+    with pytest.raises(SystemExit):
+        service.process(caller, RID)
+    assert service.process(caller, RID)["state"] == "uncertain"
+    service.read_row = lambda table, identity, columns: {
+        "id": identity,
+        "deleted_at": None,
+        "saved": 1,
+        "status": "Finished",
+    }
+    assert service.process(caller, RID)["state"] == "saved"
+    assert len(calls) == 1
+
+
+def test_general_categories_and_forged_fields_are_denied_before_resolver():
+    for changes in [{"categories": ["tasks"]}, {"fields": ["raw_source"]}]:
+        cfg = deepcopy(CONFIG)
+        cfg["gateway"].update(changes)
+        with pytest.raises(ValueError):
+            CaptureService({}, cfg)
+    _, service, caller = fixture(lambda *args: pytest.fail("must not resolve"))
+    with pytest.raises(ValueError):
+        service.submit(caller, {**REQUEST, "fields": {"note": "ungranted"}})
+    with pytest.raises(ValueError):
+        service.submit(caller, {**REQUEST, "workspace": "other"})
+
+
+def test_permissions_removed_after_queue_prevent_resolution_and_unproved_success_is_reviewed():
+    _, service, caller = fixture(lambda *args, **kwargs: pytest.fail("must not resolve"))
+    service.submit(caller, REQUEST)
+    service.gateways["gateway"]["fields"] = ["status"]
+    narrowed = {**caller, "allowed_fields": ["status"]}
+    assert service.process(narrowed, RID)["state"] == "needs_review"
+    _, service, caller = fixture(
+        lambda *args, **kwargs: {"state": "saved", "item": {"kind": "movie", "id": "fiction"}}
+    )
+    service.submit(caller, REQUEST)
+    assert service.process(caller, RID)["state"] == "needs_review"

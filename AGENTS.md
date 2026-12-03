@@ -488,3 +488,16 @@ The shared OTA install publisher embeds one composed phone-and-download SVG
 master and its opaque 180/192/512-pixel home-screen renders. Icon links use
 the configured install base URL; verify routes and install links with
 `python3 -B scripts/ota_install_test.py`. The publisher stays self-contained.
+
+## Restricted capture receipt engine
+
+`core.capture_service.CaptureService` owns pure media-only acceptance, immutable
+request identities, delegated subjects and durable receipt transitions. It is
+independent from the daily poller cache and has no general task writer or native
+session launcher. Gateway configuration supplies independently minted token
+hashes, explicit receipt namespaces, media categories and field allowlists.
+Revocation/current permissions are checked before reads and queued processing.
+Only a resolver's identity plus revision proof produces Saved. Interrupted
+primary writes reconcile complete requested values and explicit live tombstone
+metadata without mutation replay. This module does not configure or expose an
+HTTP endpoint by itself; no source change enables gateway or provider access.
