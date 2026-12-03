@@ -278,6 +278,25 @@ import XCTest
     XCTAssertEqual(writes, "Writes: 0")
     XCTAssertEqual(text("media.status"), "Unseen")
   }
+  func testFinishingYouTubeVideoPreservesUnknownDate() {
+    press("item.youtubeVideo.video-one")
+    press("media.open")
+    press("synthetic.return")
+    let finished = ui.buttons["Finished"].firstMatch
+    XCTAssertTrue(finished.waitForExistence(timeout: 10))
+    reveal(finished)
+    finished.tap()
+
+    let status = ui.staticTexts.matching(NSPredicate(
+      format: "identifier == %@ AND (label == %@ OR value == %@)",
+      "media.status", "Finished", "Finished")).firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertEqual(writes, "Writes: 1")
+    press("media.fields")
+    let recordDate = ui.switches["Record a date"].firstMatch
+    XCTAssertTrue(recordDate.waitForExistence(timeout: 10))
+    XCTAssertEqual(recordDate.value as? String ?? (recordDate.value as? NSNumber)?.stringValue, "0")
+  }
   func testOfflineCopyDownloadsThenPlaysWithoutWriting() {
     press("item.youtubeVideo.video-one")
     snapshot("offline-available")
