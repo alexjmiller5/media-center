@@ -56,6 +56,59 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertLess(names.index("Verify exported build identity"), names.index("Encrypt IPA"))
 
+    def test_native_ui_failure_preserves_logs_and_leaves_cleanup_time(self):
+        import json
+        import os
+        import subprocess
+        import tempfile
+
+        workflow = Path(__file__).parents[1] / ".github/workflows/native-check.yml"
+        parsed = json.loads(
+            subprocess.check_output(
+                [
+                    "ruby",
+                    "-rjson",
+                    "-ryaml",
+                    "-e",
+                    "puts JSON.generate(YAML.load_file(ARGV[0]))",
+                    str(workflow),
+                ]
+            )
+        )
+        job = parsed["jobs"]["apps"]
+        normal = next(
+            s for s in job["steps"] if s.get("name") == "Exercise iPhone synthetic interactions"
+        )
+        large = next(
+            s for s in job["steps"] if s.get("name") == "Capture largest Dynamic Type layouts"
+        )
+        upload = next(
+            s for s in job["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")
+        )
+        self.assertGreaterEqual(
+            job["timeout-minutes"], normal["timeout-minutes"] + large["timeout-minutes"] + 5
+        )
+        self.assertEqual(upload["if"], "always() && github.event_name == 'workflow_dispatch'")
+        self.assertIn("/*.log", upload["with"]["path"])
+        self.assertEqual(normal["shell"], "bash")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command = root / "xcodebuild"
+            command.write_text("#!/bin/bash\nprintf 'synthetic UI failure\\n' >&2\nexit 65\n")
+            command.chmod(0o700)
+            result = subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", normal["run"]],
+                env={
+                    **os.environ,
+                    "PATH": directory + os.pathsep + os.environ["PATH"],
+                    "RUNNER_TEMP": directory,
+                    "MEDIA_TEST_DEVICE": "synthetic",
+                },
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 65)
+            self.assertIn("synthetic UI failure", (root / "iphone-normal.log").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
