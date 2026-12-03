@@ -1,5 +1,6 @@
 """Translate a restricted capture into one checked media write."""
 
+from core.capture_identity import podcast_identity
 from core.capture_service import FIELDS, KINDS
 from core.capture_write import save_media
 
@@ -57,7 +58,13 @@ class CaptureResolver:
         if not isinstance(identity_input, str) or not identity_input.strip():
             return {"state": "needs_review", "reason": "identity_required"}
         identifier = self.identify.get(category)
-        if identifier is None or (identified := identifier(identity_input)) is None:
+        if identifier is not None:
+            identified = identifier(identity_input)
+        elif category == "podcasts":
+            identified = self._podcast(binding["table"], identity_input, interpretation)
+        else:
+            identified = None
+        if identified is None:
             return {"state": "needs_review", "reason": "identity_unresolved"}
         identity, initializer = identified
         kind = KINDS[category]
@@ -72,3 +79,20 @@ class CaptureResolver:
         if result["state"] == "saved":
             result["item"] = {"kind": kind, "id": identity}
         return result
+
+    def _podcast(self, table, source, interpretation):
+        resolved = podcast_identity(self.hub, table, source)
+        if resolved is None:
+            return None
+        identity, url = resolved
+        metadata = interpretation.get("metadata", {})
+        if not isinstance(metadata, dict):
+            return None
+        initializer = {
+            field: value
+            for field in ("title", "podcast", "producer")
+            if isinstance(value := metadata.get(field), str) and value.strip()
+        }
+        if _valid_field("tags", genres := metadata.get("genres")) and genres:
+            initializer["genres"] = genres
+        return identity, {**initializer, "url": url, "status": "Not Started"}

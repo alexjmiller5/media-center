@@ -32,7 +32,7 @@ def save_media(hub, binding, identity, initializer, requested_values, *, checkpo
     table = binding["table"]
     if checkpoint:
         checkpoint({"table": table, "identity": identity, "values": requested_values})
-    columns = sorted(set(initializer) | set(requested_values) | reserved)
+    columns = sorted({*requested_values, "id", "updated_at", "hub_at", "deleted_at"})
     try:
         row = hub.read_row(table, identity, columns)
         if row is None:

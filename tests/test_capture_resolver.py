@@ -92,3 +92,35 @@ def test_explicit_source_url_cannot_be_replaced_by_interpretation():
     assert result["state"] == "saved"
     identify.assert_called_once_with(url)
     hub.patch.assert_not_called()
+
+
+def test_podcast_resolver_uses_original_url_and_preserves_legacy_row():
+    hub = Mock()
+    url = "https://open.spotify.com/episode/fixture"
+    hub.post.return_value = {"rows": [{"id": "legacy", "url": url, "deleted_at": None}]}
+    hub.read_row.return_value = {
+        "id": "legacy",
+        "deleted_at": None,
+        "saved": 1,
+        "updated_at": "old",
+        "hub_at": "hub",
+    }
+    resolver = CaptureResolver(
+        hub,
+        {"podcasts": {"table": "podcast_episodes", "fields": {"saved": "saved"}}},
+        lambda _: {
+            "category": "podcasts",
+            "url": "https://example.invalid/replaced",
+            "metadata": {"title": "Episode", "podcast": "Show"},
+        },
+        {},
+    )
+    result = resolver(
+        {"input": {"url": url + "?si=tracker"}, "intent": "save"},
+        ["podcasts"],
+        ["saved"],
+        checkpoint=Mock(),
+    )
+    assert result["item"] == {"kind": "podcastEpisode", "id": "legacy"}
+    hub.insert.assert_not_called()
+    hub.patch.assert_not_called()
