@@ -212,7 +212,7 @@ struct MediaLibraryView: View {
       }
     } else if library.section == .feed {
       ForEach(library.cards) { card in
-        mediaRow(card.identity, content: MediaCardView(item: card.item, kind: card.identity.kind, title: card.title, subtitle: card.nextEpisode.map { "Next: \($0.title)" } ?? card.sourceTitle, reasons: card.reasons))
+        mediaRow(card.identity, content: MediaCardView(item: card.item, kind: card.identity.kind, title: card.title, subtitle: card.nextEpisode.map { "Next: \($0.title)" } ?? card.sourceTitle, reasons: card.reasons, artwork: card.artworkItem))
       }
     } else {
       ForEach(library.matchingItems, id: \.identity) { item in
@@ -270,12 +270,14 @@ struct MediaCardView: View {
   let title: String
   let subtitle: String?
   let reasons: Set<FeedReason>
+  var artwork: MediaItem? = nil
   var body: some View {
     // At accessibility sizes the artwork stacks above the text so titles keep a readable width.
     (textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))) {
-      if let image = item.imageURL {
-        // Video thumbnails are 16:9; posters and other artwork stay square.
-        let wide = kind == .youtubeVideo
+      let imageItem = artwork ?? item
+      if let image = imageItem.imageURL {
+        // Episode stills and video thumbnails are 16:9.
+        let wide = imageItem.identity.kind == .youtubeVideo || imageItem.identity.kind == .tvEpisode
         AsyncImage(url: image) { phase in
           if let image = phase.image { image.resizable().scaledToFill() }
           else { Color.accentColor.opacity(0.08) }

@@ -29,6 +29,10 @@ public struct FeedCard: Identifiable, Sendable {
   public var isUpcoming: Bool
   public var sourceTitle: String?
   public var orderingRelease: MediaRelease?
+  public var artworkItem: MediaItem {
+    if let nextEpisode, nextEpisode.imageURL != nil { return nextEpisode }
+    return item
+  }
 }
 
 public enum FeedPolicy {

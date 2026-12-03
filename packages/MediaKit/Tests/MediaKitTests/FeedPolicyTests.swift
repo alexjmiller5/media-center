@@ -118,3 +118,16 @@ func fixtureState(_ label: String) -> ConsumptionState {
     "Finished": .finished, "Gave Up": .gaveUp, "Watched Parts": .watchedParts,
   ][label]!
 }
+
+@Test func feedCardUsesNextEpisodeStillAndFallsBackToShowPoster() {
+  let poster = URL(string: "https://example.test/show.jpg")
+  let still = URL(string: "https://example.test/episode.jpg")
+  let show = MediaItem(identity: .init(kind: .tvShow, id: "series"), title: "Series", imageURL: poster)
+  let episode = MediaItem(identity: .init(kind: .tvEpisode, id: "ep"), title: "Episode", imageURL: still)
+  var card = FeedCard(identity: show.identity, item: show, reasons: [.saved], nextEpisode: episode, isUpcoming: false)
+  #expect(card.artworkItem.imageURL == still)
+  #expect(card.artworkItem.identity.kind == .tvEpisode)
+  card.nextEpisode?.imageURL = nil
+  #expect(card.artworkItem.imageURL == poster)
+  #expect(card.artworkItem.identity.kind == .tvShow)
+}
