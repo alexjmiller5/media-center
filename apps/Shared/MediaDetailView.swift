@@ -212,7 +212,7 @@ struct MediaUserFieldsView: View {
       }
       if let result { Text(result).accessibilityIdentifier("fields.result") }
       HStack {
-        Button("Done") { dismiss() }.disabled(applying)
+        Button("Done") { dismiss() }.disabled(applying).accessibilityIdentifier("fields.done")
         Spacer()
         Button("Apply") { Task { await apply() } }.disabled(applying).accessibilityIdentifier("fields.apply")
       }

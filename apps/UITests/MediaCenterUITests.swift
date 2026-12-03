@@ -297,6 +297,61 @@ import XCTest
     XCTAssertTrue(recordDate.waitForExistence(timeout: 10))
     XCTAssertEqual(recordDate.value as? String ?? (recordDate.value as? NSNumber)?.stringValue, "0")
   }
+  #if os(iOS)
+  func testYouTubeReviewCanRecordPreserveAndClearDate() {
+    press("item.youtubeVideo.video-one")
+    func showReview() {
+      press("media.open")
+      press("synthetic.return")
+    }
+    func choose(_ option: String) {
+      press("review.dateChoice")
+      let button = ui.buttons[option].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      button.tap()
+    }
+    func finish(as label: String, writes expected: String) {
+      let button = ui.buttons[label].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      reveal(button)
+      button.tap()
+      let status = ui.staticTexts.matching(NSPredicate(
+        format: "identifier == %@ AND (label == %@ OR value == %@)",
+        "media.status", label, label)).firstMatch
+      XCTAssertTrue(status.waitForExistence(timeout: 10))
+      XCTAssertEqual(writes, expected)
+    }
+    func dateInFields() -> String? {
+      press("media.fields")
+      let recordDate = ui.switches["Record a date"].firstMatch
+      XCTAssertTrue(recordDate.waitForExistence(timeout: 10))
+      let date = recordDate.value as? String == "1" ? ui.datePickers.firstMatch.value as? String : nil
+      let done = ui.buttons["fields.done"].firstMatch
+      XCTAssertTrue(done.isHittable)
+      done.tap()
+      return date
+    }
+
+    showReview()
+    XCTAssertFalse(ui.datePickers["review.date"].exists)
+    choose("Choose a date")
+    XCTAssertTrue(ui.datePickers["review.date"].waitForExistence(timeout: 10))
+    finish(as: "Finished", writes: "Writes: 1")
+    let chosen = dateInFields()
+    XCTAssertNotNil(chosen)
+
+    showReview()
+    XCTAssertFalse(ui.datePickers["review.date"].exists)
+    finish(as: "Some watched", writes: "Writes: 2")
+    XCTAssertEqual(dateInFields(), chosen)
+
+    showReview()
+    choose("Unknown")
+    XCTAssertFalse(ui.datePickers["review.date"].exists)
+    finish(as: "Finished", writes: "Writes: 3")
+    XCTAssertNil(dateInFields())
+  }
+  #endif
   func testOfflineCopyDownloadsThenPlaysWithoutWriting() {
     press("item.youtubeVideo.video-one")
     snapshot("offline-available")
