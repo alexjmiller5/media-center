@@ -77,3 +77,26 @@ def daily() -> dict:
 def main() -> None:
     """One run on Modal, on demand: `uv run modal run app.py`."""
     print(daily.remote())
+
+
+# Capture receipt state has its own volume and one writer, separate from poller state.
+capture_state = modal.Volume.from_name(f"{APP_NAME}-capture-state", create_if_missing=True)
+
+
+@app.function(
+    image=image,
+    volumes={"/capture-state": capture_state},
+    max_containers=1,
+    timeout=60,
+)
+def capture_receipt_operator(operation: str, payload: list):
+    """Private Modal operator function. There is no public import endpoint."""
+    from core.capture_service import restore_saved_receipts
+    from core.capture_store import CaptureStore
+
+    store = CaptureStore("/capture-state/receipts", capture_state.commit)
+    if operation == "restore_saved":
+        return restore_saved_receipts(store, payload)
+    if operation == "readback" and isinstance(payload, list) and 1 <= len(payload) <= 20:
+        return [{"key": key, "value": store.get(key)} for key in payload]
+    raise ValueError("Invalid receipt operator operation")
