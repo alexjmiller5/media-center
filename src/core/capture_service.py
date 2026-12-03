@@ -229,3 +229,19 @@ class CaptureService:
             except ValueError:
                 return False
         return actual == expected
+
+
+def gateway_request(service, authorization, envelope):
+    """Accept the existing delegated request format on the owning service."""
+    if not isinstance(envelope, dict) or envelope.get("action") not in ("submit", "get"):
+        raise ValueError("Invalid gateway request")
+    submit = envelope["action"] == "submit"
+    argument = "request" if submit else "request_id"
+    if set(envelope) != {"action", "subject", "allowed_fields", argument}:
+        raise ValueError("Invalid gateway request")
+    if len(json.dumps(envelope, separators=(",", ":"), allow_nan=False).encode()) > 65536:
+        raise ValueError("Capture too large")
+    caller = service.authenticate(authorization, envelope)
+    if submit:
+        return service.submit(caller, envelope[argument])
+    return service.receipt(caller, envelope[argument])

@@ -139,3 +139,49 @@ def test_permissions_removed_after_queue_prevent_resolution_and_unproved_success
     )
     service.submit(caller, REQUEST)
     assert service.process(caller, RID)["state"] == "needs_review"
+
+
+def test_gateway_accepts_only_soma_envelope_and_keeps_receipt_key_across_rotation():
+    from core.capture_service import gateway_request
+
+    store, service, caller = fixture()
+    auth = "Bearer fixture-secret"
+    payload = {
+        "action": "submit",
+        "subject": caller["subject"],
+        "allowed_fields": caller["allowed_fields"],
+        "request": REQUEST,
+    }
+    assert gateway_request(service, auth, payload) == {"request_id": RID, "state": "received"}
+    with pytest.raises(ValueError):
+        gateway_request(service, auth, {**payload, "workspace": "untrusted"})
+    with pytest.raises(ValueError):
+        gateway_request(
+            service,
+            auth,
+            {
+                **payload,
+                "request": {
+                    **REQUEST,
+                    "input": {"text": "x" * 65536},
+                },
+            },
+        )
+    assert len(store) == 1
+    config = deepcopy(CONFIG)
+    config["gateway"]["hash"] = sha256(b"replacement-secret").hexdigest()
+    replacement = CaptureService(store, config)
+    read = {
+        "action": "get",
+        "subject": caller["subject"],
+        "allowed_fields": caller["allowed_fields"],
+        "request_id": RID,
+    }
+    with pytest.raises(Unauthorized):
+        gateway_request(replacement, auth, read)
+    assert gateway_request(replacement, "Bearer replacement-secret", read) == {
+        "request_id": RID,
+        "state": "received",
+    }
+    with pytest.raises(NotFound):
+        gateway_request(replacement, "Bearer replacement-secret", {**read, "subject": "b" * 64})
