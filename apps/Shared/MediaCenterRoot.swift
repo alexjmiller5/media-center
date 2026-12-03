@@ -341,7 +341,7 @@ struct FeedFiltersView: View {
             }))
           }
         }
-      }.formStyle(.grouped).navigationTitle("Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.refresh() } }.accessibilityIdentifier("filters.done") } }
+      }.formStyle(.grouped).navigationTitle("Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.applyFilters() } }.accessibilityIdentifier("filters.done") } }
     }.frame(minWidth: 320, minHeight: 420)
   }
 }

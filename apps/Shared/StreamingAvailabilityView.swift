@@ -9,7 +9,7 @@ struct StreamingCountryPicker: View {
       Task {
         requesting = true
         _ = await library.selectAvailabilityRegion(id.isEmpty ? nil : id)
-        await library.refresh()
+        await library.applyFilters()
         requesting = false
       }
     })) {

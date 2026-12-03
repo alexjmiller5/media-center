@@ -66,6 +66,43 @@ import Testing
     #expect(!library.visible.isEmpty)
   }
 
+  @Test func applyingUnchangedFiltersDoesNotReadAgain() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try PausedLibraryService()
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: service.base.connection.identity, service: service)
+    let library = MediaLibrary(connection: service.base.connection, workspace: workspace, now: service.base.now)
+    await library.refresh()
+    let initialQueries = service.queriedTables.count
+    #expect(initialQueries > 0)
+    await library.applyFilters()
+    #expect(service.queriedTables.count == initialQueries)
+    #expect(!library.visible.isEmpty)
+  }
+
+  @Test func applyingKindFilterKeepsMatchingCardsAndSkipsUnrelatedTables() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try PausedLibraryService()
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: service.base.connection.identity, service: service)
+    let library = MediaLibrary(connection: service.base.connection, workspace: workspace, now: service.base.now)
+    await library.refresh()
+    library.preferences.kinds = [.youtubeVideo]
+    let matching = library.cards.map(\.identity)
+    #expect(!matching.isEmpty)
+    service.queriedTables = []
+    service.pause = true
+    let refresh = Task { await library.applyFilters() }
+    while service.pending == nil { await Task.yield() }
+    #expect(library.cards.map(\.identity) == matching)
+    service.pending?.resume()
+    await refresh.value
+    #expect(Set(service.queriedTables).isSubset(of: ["videos"]))
+    #expect(library.cards.map(\.identity) == matching)
+  }
+
   @Test func explicitActionsAndPartialBulkReceipts() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -303,11 +340,13 @@ import Testing
 /// Delays a real synthetic read so the regression observes the UI model mid-refresh.
 @MainActor private final class PausedLibraryService: MediaService {
   let base: SyntheticMediaService
+  var queriedTables: [String] = []
   var pause = false
   var empty = false
   var pending: CheckedContinuation<Void, Never>?
   init() throws { base = try SyntheticMediaService() }
   func query(_ request: RowQuery) async throws -> RowPage {
+    queriedTables.append(request.table)
     if pause {
       pause = false
       await withCheckedContinuation { pending = $0 }

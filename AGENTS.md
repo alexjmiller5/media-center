@@ -75,9 +75,11 @@ invalidate it and advance the read epoch. Success, error and cached fallback
 publication require the current refresh round and per-key request ticket, so
 out-of-order replies cannot replace a newer row/memo/cache winner. This is cursor invalidation and bounded requery, not row-delta sync
 or a complete replica. No cursor checkpoints or credentials are persisted.
-Refreshing the same section and filters keeps visible cards until its first replacement
-page arrives; a changed section or filter starts a new view. Failed refreshes keep
-existing cards with the incomplete state.
+Refreshing the same view keeps visible cards until its first replacement page arrives.
+Filter application immediately narrows the existing cards, reuses complete source lists
+and replans only for query changes. Search, provider and offer filters run locally.
+The feed pager fetches up to four independent heads concurrently and retains global
+ordering. Failed refreshes show the incomplete state.
 Mac lists support native keyboard selection. Explicit Save/Unsave on selected
 items applies independent revision-checked patches and reports each rejected
 item; it never changes consumption or source follows. Unconfigured media types

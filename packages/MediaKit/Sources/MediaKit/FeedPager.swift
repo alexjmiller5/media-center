@@ -21,7 +21,7 @@ public enum PagerError: Error, Equatable {
 /// across network requests. Reset whenever source configuration or filters change.
 @MainActor public final class FeedPager {
   public typealias Fetch = @MainActor @Sendable (String, String?) async throws -> ItemPage
-  private struct Stream {
+  private struct Stream: Sendable {
     var id: String
     var buffer: [MediaItem] = []
     var cursor: String?
@@ -74,36 +74,25 @@ public enum PagerError: Error, Equatable {
     do {
       while result.count < pageSize {
         try Task.checkCancellation()
-        for index in working.indices
-        where working[index].buffer.isEmpty && !working[index].exhausted {
-          var emptyPages = 0
-          while working[index].buffer.isEmpty && !working[index].exhausted {
-            let cursor = working[index].cursor
-            let page = try await fetch(working[index].id, cursor)
-            try Task.checkCancellation()
-            guard generation == startedGeneration else { throw PagerError.generationChanged }
-            guard page.items.count <= 200, page.nextCursor != "" else {
-              throw PagerError.invalidPage
+        let missingHeads = working.indices.filter { working[$0].buffer.isEmpty && !working[$0].exhausted }
+        // Independent streams can wait on the service together. Every head must
+        // still be known before selecting the next globally ordered item.
+        for offset in stride(from: 0, to: missingHeads.count, by: 4) {
+          let batch = missingHeads.dropFirst(offset).prefix(4)
+          let heads = try await withThrowingTaskGroup(of: (Int, Stream).self) { group in
+            for index in batch {
+              let stream = working[index]
+              group.addTask { @Sendable in
+                (index, try await self.refill(stream, generation: startedGeneration))
+              }
             }
-            if let next = page.nextCursor, next == cursor { throw PagerError.stalledCursor }
-            if let previous = working[index].lastFetched, let first = page.items.first,
-              orderedBefore(first, previous)
-            {
-              throw PagerError.invalidPage
-            }
-            for pair in zip(page.items, page.items.dropFirst()) where orderedBefore(pair.1, pair.0)
-            {
-              throw PagerError.invalidPage
-            }
-            working[index].buffer = page.items
-            working[index].cursor = page.nextCursor
-            working[index].exhausted = page.nextCursor == nil
-            if let last = page.items.last { working[index].lastFetched = last }
-            emptyPages += 1
-            if emptyPages == 4 && page.items.isEmpty && page.nextCursor != nil {
-              incomplete = true
-              break
-            }
+            var loaded: [(Int, Stream)] = []
+            for try await head in group { loaded.append(head) }
+            return loaded
+          }
+          for (index, stream) in heads {
+            working[index] = stream
+            if stream.buffer.isEmpty && !stream.exhausted { incomplete = true }
           }
           if incomplete { break }
         }
@@ -131,5 +120,30 @@ public enum PagerError: Error, Equatable {
       }
       throw error
     }
+  }
+
+  private func refill(_ initial: Stream, generation startedGeneration: Int) async throws -> Stream {
+    var stream = initial
+    for _ in 0..<4 {
+      try Task.checkCancellation()
+      guard generation == startedGeneration else { throw PagerError.generationChanged }
+      let page = try await fetch(stream.id, stream.cursor)
+      try Task.checkCancellation()
+      guard generation == startedGeneration else { throw PagerError.generationChanged }
+      guard page.items.count <= 200, page.nextCursor != "" else { throw PagerError.invalidPage }
+      if let next = page.nextCursor, next == stream.cursor { throw PagerError.stalledCursor }
+      if let previous = stream.lastFetched, let first = page.items.first, orderedBefore(first, previous) {
+        throw PagerError.invalidPage
+      }
+      for pair in zip(page.items, page.items.dropFirst()) where orderedBefore(pair.1, pair.0) {
+        throw PagerError.invalidPage
+      }
+      stream.buffer = page.items
+      stream.cursor = page.nextCursor
+      stream.exhausted = page.nextCursor == nil
+      if let last = page.items.last { stream.lastFetched = last }
+      if stream.exhausted || !stream.buffer.isEmpty { break }
+    }
+    return stream
   }
 }

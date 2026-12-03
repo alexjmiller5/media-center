@@ -103,3 +103,21 @@ func byID(_ lhs: MediaItem, _ rhs: MediaItem) -> Bool {
   }
   await #expect(throws: PagerError.stalledCursor) { try await stalled.loadNext() }
 }
+
+@MainActor @Test func independentStreamReadsOverlapWithinABoundedBatch() async throws {
+  var active = 0
+  var peak = 0
+  let streamIDs = (0..<8).map(String.init)
+  let pager = FeedPager(streams: streamIDs, orderedBefore: byID) { id, _ in
+    active += 1
+    peak = max(peak, active)
+    defer { active -= 1 }
+    try await Task.sleep(for: .milliseconds(40))
+    return ItemPage(items: [video(id)])
+  }
+
+  let page = try await pager.loadNext()
+  #expect(peak == 4)
+  #expect(page.items.map(\.identity.id) == streamIDs)
+  #expect(!page.hasMore && !page.incomplete)
+}

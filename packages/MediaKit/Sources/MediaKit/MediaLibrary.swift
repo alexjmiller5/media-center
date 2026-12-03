@@ -82,26 +82,47 @@ public struct BulkEditResult: Identifiable, Sendable {
   }
   public func opened(_ id: MediaIdentity) { review = id }
   public func leaveUnchanged() { review = nil }
-  public func refresh() async {
+  public func applyFilters() async {
+    guard let previous = refreshedPreferences, refreshedSection == section else {
+      await refresh()
+      return
+    }
+    // Search, provider and offer filters are already applied by the local view.
+    let changedFeedQuery = section == .feed && (
+      previous.kinds != preferences.kinds || previous.sources != preferences.sources ||
+      previous.statuses != preferences.statuses || previous.includeShorts != preferences.includeShorts
+    )
+    if changedFeedQuery || previous.sort != preferences.sort {
+      await refresh(reuseSources: sourcesComplete && !loading)
+    } else if previous.availability?.region != preferences.availability?.region {
+      refreshedPreferences = preferences
+      await loadAvailability()
+    }
+  }
+  public func refresh() async { await refresh(reuseSources: false) }
+
+  private func refresh(reuseSources: Bool) async {
     generation += 1
     let current = generation
     pager?.reset()
-    if refreshedSection != section || refreshedPreferences != preferences {
+    if refreshedSection != section || (!reuseSources && refreshedPreferences != preferences) {
       visible = []; nextEpisodes = []
     }
     refreshedSection = section; refreshedPreferences = preferences
     message = nil; loading = true
     defer { if generation == current { loading = false } }
     do {
-      let tables = Set((Array(connection.bindings.items.values) + Array(connection.bindings.sources.values) + Array(connection.bindings.availability?.records.values ?? Dictionary<String, RecordBinding>().values)).map(\.table))
-      let eligible = tables.filter { table in
-        connection.session.scopes.contains("tables:read:\(table)") ||
-          connection.session.scopes.contains("tables:read:\(table):hub_at")
-      }.sorted()
-      await workspace.beginRefresh(tables: eligible)
-      guard generation == current else { return }
-      await streaming.loadCatalog()
-      try await loadSources(generation: current)
+      if !reuseSources {
+        let tables = Set((Array(connection.bindings.items.values) + Array(connection.bindings.sources.values) + Array(connection.bindings.availability?.records.values ?? Dictionary<String, RecordBinding>().values)).map(\.table))
+        let eligible = tables.filter { table in
+          connection.session.scopes.contains("tables:read:\(table)") ||
+            connection.session.scopes.contains("tables:read:\(table):hub_at")
+        }.sorted()
+        await workspace.beginRefresh(tables: eligible)
+        guard generation == current else { return }
+        await streaming.loadCatalog()
+        try await loadSources(generation: current)
+      }
       guard generation == current else { return }
       let streams: [MediaQueryStream]
       if section == .feed {
@@ -153,6 +174,9 @@ public struct BulkEditResult: Identifiable, Sendable {
     if replacing { visible = []; nextEpisodes = [] }
     visible.append(contentsOf: page.items); hasMore = page.hasMore; incomplete = page.incomplete || !sourcesComplete
     if section == .feed { try await loadNextEpisodes(generation: generation) }
+    await loadAvailability()
+  }
+  private func loadAvailability() async {
     let identities = Set((visible + nextEpisodes).map { item in
       item.identity.kind == .tvEpisode && item.source?.kind == .tvShow ? MediaIdentity(kind: .tvShow, id: item.source!.id) : item.identity
     })
