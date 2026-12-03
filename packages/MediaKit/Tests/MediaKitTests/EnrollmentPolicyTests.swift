@@ -46,3 +46,30 @@ import Testing
         "{\"value\":{\"request_id\":\"\(id)\",\"state\":\"saved\"},\"requestId\":\"\(id)\"}".utf8))
   }
 }
+
+
+@Test @MainActor func enrollmentScopeCeilingPreservesExactAuthority() throws {
+  let policy = try EnrollmentPolicy()
+  for count in [256, 277, 512, 513] {
+    let scopes = (0..<count).map { "tables:read:items:" + ($0 == 0 ? "id" : "field_\($0)") }
+    func validate(_ grants: [String]) throws {
+      let session: [String: Any] = [
+        "name": "device:" + String(repeating: "a", count: 64), "scopes": grants,
+        "enrollmentProfile": ["id": "library", "revision": String(repeating: "b", count: 64)],
+        "capabilities": ["row_api": "v1", "schema": "none", "replica_sync": false],
+      ]
+      let arguments = try JSONSerialization.data(withJSONObject: [
+        "data": session, "expectedProfile": ["id": "library", "scopes": grants],
+      ])
+      _ = try policy.call("validateDeviceSession", arguments: arguments)
+    }
+    if count <= 512 {
+      try validate(scopes)
+    } else {
+      #expect(throws: (any Error).self) { try validate(scopes) }
+    }
+    for invalid in ["full", "admin", "tables:patch:items:field_1", "catalog:read:other:field_1", scopes[0]] {
+      #expect(throws: (any Error).self) { try validate(Array(scopes.dropLast()) + [invalid]) }
+    }
+  }
+}

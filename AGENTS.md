@@ -437,6 +437,8 @@ Native policy and codecs are generated from a pinned Soma revision with
 `bun scripts/build-enrollment-policy.ts <soma-checkout>`. Add `--check` to
 verify reproducibility; do not edit files under `Generated/` or the policy JS.
 The JSC adapter calls canonical policy without importing replica or SQL code.
+Enrollment accepts up to 512 distinct grants with exact profile receipt, scope
+grammar and dependency checks; the count ceiling grants no additional authority.
 Content cache is bounded to 50 pages/50 MiB, partitioned by endpoint, profile
 revision and credential fingerprint. Drafts live separately, keyed by endpoint
 and enrollment profile so they survive revision changes and re-enrollment; they
