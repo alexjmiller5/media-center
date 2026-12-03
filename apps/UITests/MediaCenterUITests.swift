@@ -81,19 +81,30 @@ import XCTest
     for _ in 0..<12 {
       if element.exists && element.isHittable &&
         (!element.identifier.isEmpty && ui.navigationBars.buttons[element.identifier].exists) { return }
-      let top = (ui.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? ui.frame.minY) + 8
-      let bottom = min(ui.frame.maxY - 20, ui.tabBars.firstMatch.exists ? ui.tabBars.firstMatch.frame.minY - 8 : ui.frame.maxY - 20)
+      let scroll = (ui.scrollViews.allElementsBoundByIndex + ui.collectionViews.allElementsBoundByIndex).last(where: { $0.isHittable })
+      let viewport = scroll?.frame ?? ui.frame
+      let navigation = ui.navigationBars.allElementsBoundByIndex.last(where: {
+        $0.isHittable || $0.buttons.allElementsBoundByIndex.contains(where: { $0.isHittable })
+      })
+      let tabs = ui.tabBars.firstMatch
+      let visibleTabs = tabs.exists && (tabs.isHittable || tabs.buttons.allElementsBoundByIndex.contains(where: { $0.isHittable }))
+      let keyboard = ui.keyboards.firstMatch
+      let top = max(viewport.minY, navigation?.frame.maxY ?? viewport.minY) + 8
+      let bottom = min(viewport.maxY, visibleTabs ? tabs.frame.minY : viewport.maxY,
+                       keyboard.exists ? keyboard.frame.minY : viewport.maxY) - 8
+      XCTAssertGreaterThan(bottom, top, "The foreground content must have a visible scroll area")
       let frame = element.exists ? element.frame : .zero
       let fits = frame.height <= bottom - top
         ? frame.minY >= top && frame.maxY <= bottom
         : frame.midY >= top && frame.midY <= bottom
       if element.exists && element.isHittable && fits { return }
-      // Keep drags inside visible content; full-screen swipes can hide a row under the navigation bar.
+      // Scroll the foreground container's padding so drags cannot activate large buttons or background sheets.
       let upper = top + (bottom - top) * 0.3
       let lower = top + (bottom - top) * 0.7
       let towardEarlier = element.exists && frame.minY < top
-      let start = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: ui.frame.midX, dy: towardEarlier ? upper : lower))
-      let end = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: ui.frame.midX, dy: towardEarlier ? lower : upper))
+      let gutter = viewport.minX + 8
+      let start = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gutter, dy: towardEarlier ? upper : lower))
+      let end = ui.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: gutter, dy: towardEarlier ? lower : upper))
       start.press(forDuration: 0.1, thenDragTo: end)
     }
     XCTAssertTrue(element.isHittable, "Control must be reachable in visible content: \(element.identifier)")
