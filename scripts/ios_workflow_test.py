@@ -109,6 +109,45 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 65)
             self.assertIn("synthetic UI failure", (root / "iphone-normal.log").read_text())
 
+            # A canceled UI step must stop its own xcodebuild before another stage starts.
+            import signal
+            import time
+
+            command.write_text("#!/bin/bash\nexec sleep 30\n")
+            pid_file = root / "iphone-normal.pid"
+            pid_file.unlink(missing_ok=True)
+            process = subprocess.Popen(
+                ["bash", "-e", "-o", "pipefail", "-c", normal["run"]],
+                env={
+                    **os.environ,
+                    "PATH": directory + os.pathsep + os.environ["PATH"],
+                    "RUNNER_TEMP": directory,
+                    "MEDIA_TEST_DEVICE": "synthetic",
+                },
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                for _ in range(100):
+                    if pid_file.exists():
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(
+                    pid_file.exists(), "The UI stage must retain its owned child identity"
+                )
+                child = int(pid_file.read_text())
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=5), 143)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child, 0)
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

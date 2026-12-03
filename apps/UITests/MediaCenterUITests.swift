@@ -27,11 +27,15 @@ import XCTest
     #endif
     #if os(iOS)
     // Lazy lists create rows only once they scroll into view.
-    if !button.waitForExistence(timeout: 3) { reveal(button) }
+    if !identifier.hasPrefix("nav.") && !button.waitForExistence(timeout: 3) { reveal(button) }
     #endif
     let exists = button.waitForExistence(timeout: 10)
     XCTAssertTrue(exists, identifier)
+    #if os(iOS)
+    if identifier.hasPrefix("nav.") { XCTAssertTrue(button.isHittable, identifier) } else { reveal(button) }
+    #else
     reveal(button)
+    #endif
     #if os(macOS)
     if identifier.hasPrefix("item.") { button.doubleClick() } else { button.tap() }
     #else
@@ -76,7 +80,7 @@ import XCTest
     #if os(iOS)
     for _ in 0..<12 {
       if element.exists && element.isHittable &&
-        (ui.navigationBars.buttons[element.identifier].exists || ui.tabBars.buttons[element.identifier].exists) { return }
+        (!element.identifier.isEmpty && ui.navigationBars.buttons[element.identifier].exists) { return }
       let top = (ui.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? ui.frame.minY) + 8
       let bottom = min(ui.frame.maxY - 20, ui.tabBars.firstMatch.exists ? ui.tabBars.firstMatch.frame.minY - 8 : ui.frame.maxY - 20)
       let frame = element.exists ? element.frame : .zero
