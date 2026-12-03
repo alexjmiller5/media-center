@@ -343,8 +343,15 @@ public struct PendingApproval: Equatable, Sendable {
     if bindings.items.values.contains(where: { $0.fields["offlineFile"] != nil }) {
       allowed.insert("files:read:youtube/")
     }
+    let libraryOnlyTables = Set(bindings.items.compactMap { role, binding in
+      MediaKind(rawValue: role)?.isLibraryOnly == true ? binding.table : nil
+    })
     stage = "grants"
-    guard Set(session.scopes).isSubset(of: allowed) else { throw HubError.forbidden }
+    guard Set(session.scopes).isSubset(of: allowed),
+      !session.scopes.contains(where: { scope in
+        libraryOnlyTables.contains(where: { scope.hasPrefix("tables:patch:\($0):") })
+      })
+    else { throw HubError.forbidden }
     var metadata: [String: [PropertyMetadata]] = [:]
     for table in columns.keys.sorted() {
       stage = "catalog \(table)"

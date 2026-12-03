@@ -4,6 +4,37 @@ import Testing
 @testable import MediaKit
 
 @Suite @MainActor struct EnrollmentSessionTests {
+  @Test(arguments: ["book", "podcastEpisode"])
+  func libraryOnlyEnrollmentRequiresExactReadsAndRefusesPatchGrants(role: String) async throws {
+    let fixture = EnrollmentFixture()
+    fixture.itemRole = role
+    if role == "book" { fixture.binding.fields.removeValue(forKey: "saved") }
+    let store = MemoryCredentialStore()
+    let session = try EnrollmentSession(store: store, factory: { _, token in
+      fixture.token = token
+      return fixture
+    })
+    let endpoint = try #require(URL(string: "https://example.test"))
+    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    await session.poll()
+    #expect(session.state == .connected)
+    #expect(session.connection?.bindings.items[role]?.table == "items")
+    await session.disconnect()
+
+    fixture.extraScopes = ["tables:patch:items:status"]
+    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    await session.poll()
+    #expect(session.state == .failed)
+    #expect(session.failure == "grants: forbidden")
+
+    fixture.extraScopes = []
+    fixture.omittedScopes = ["tables:read:items:hub_at"]
+    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    await session.poll()
+    #expect(session.state == .failed)
+    #expect(session.connection == nil)
+  }
+
   @Test func browserGetsOnlyFingerprintAndCredentialActivatesAfterValidation() async throws {
     let store = MemoryCredentialStore()
     let fixture = EnrollmentFixture()

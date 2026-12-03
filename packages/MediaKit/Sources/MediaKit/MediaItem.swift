@@ -1,7 +1,9 @@
 import Foundation
 
 public enum MediaKind: String, Codable, CaseIterable, Sendable {
-  case movie, tvShow, tvEpisode, youtubeVideo, article, podcastEpisode
+  case movie, tvShow, tvEpisode, youtubeVideo, article, podcastEpisode, book
+
+  public var isLibraryOnly: Bool { self == .book || self == .podcastEpisode }
 }
 public struct MediaIdentity: Hashable, Codable, Sendable {
   public var kind: MediaKind

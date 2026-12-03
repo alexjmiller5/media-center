@@ -85,10 +85,11 @@ public struct MediaBindings: Codable, Equatable, Sendable {
   public func validate(scopes: Set<String>, metadata: [String: [PropertyMetadata]]) throws {
     try validateAvailability(scopes: scopes, metadata: metadata)
     for (role, binding) in items {
-      guard MediaKind(rawValue: role) != nil else { throw BindingError.invalidRole(role) }
+      guard let kind = MediaKind(rawValue: role) else { throw BindingError.invalidRole(role) }
+      var required = ["id", "title", "status", "updatedAt", "hubAt", "deletedAt"]
+      if !kind.isLibraryOnly { required.append("saved") }
       try validate(
-        binding, role: role,
-        required: ["id", "title", "status", "saved", "updatedAt", "hubAt", "deletedAt"],
+        binding, role: role, required: required,
         scopes: scopes, metadata: metadata)
       guard !binding.statuses.isEmpty else { throw BindingError.invalidStatusMapping(role) }
       // Every catalog option needs a consumption meaning, and nothing outside the catalog is offered.

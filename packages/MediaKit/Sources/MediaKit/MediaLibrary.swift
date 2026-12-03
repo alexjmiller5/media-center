@@ -51,14 +51,37 @@ public struct BulkEditResult: Identifiable, Sendable {
     if let data = defaults?.data(forKey: "feed." + connection.identity.storageKey), data.count <= 32 * 1024,
       let saved = try? JSONDecoder().decode(FeedPreferences.self, from: data) { preferences = saved }
   }
+  private var feedPreferences: FeedPreferences { effectiveFeedPreferences(preferences) }
+  private func effectiveFeedPreferences(_ preferences: FeedPreferences) -> FeedPreferences {
+    var result = preferences
+    result.kinds = result.kinds.filter { !$0.isLibraryOnly }
+    if let preset = preferences.frequentlyWatched, preset.active, !preset.sources.isEmpty {
+      result.sources = preset.sources
+    }
+    return result
+  }
+  private var selectedYouTubeChannels: Set<SourceIdentity> {
+    preferences.sources.filter { $0.kind == .youtubeChannel }
+  }
+  public var canSaveFrequentlyWatched: Bool { (1...200).contains(selectedYouTubeChannels.count) }
+  public func saveFrequentlyWatchedSelection() {
+    guard canSaveFrequentlyWatched else { return }
+    preferences.frequentlyWatched = .init(sources: selectedYouTubeChannels,
+      active: preferences.frequentlyWatched?.active == true)
+  }
+  public func setFrequentlyWatchedActive(_ active: Bool) {
+    preferences.frequentlyWatched?.active = active
+  }
   public var cards: [FeedCard] {
-    FeedPolicy.cards(items: visible + nextEpisodes, sources: sources, preferences: preferences, now: now, calendar: calendar).filter { matchesAvailability($0.identity) }
+    FeedPolicy.cards(items: visible + nextEpisodes, sources: sources, preferences: feedPreferences, now: now, calendar: calendar).filter { matchesAvailability($0.identity) }
   }
   public var matchingItems: [MediaItem] {
+    var browsePreferences = preferences
+    if section != .library { browsePreferences.kinds = feedPreferences.kinds }
     let sourceMap = Dictionary(uniqueKeysWithValues: sources.map { ($0.identity, $0) })
     return visible.filter { item in
       let source = item.source ?? (item.identity.kind == .tvShow ? SourceIdentity(kind: .tvShow, id: item.identity.id) : nil)
-      return FeedPolicy.matches(item, source: source.flatMap { sourceMap[$0] }, preferences: preferences) && matchesAvailability(item.identity)
+      return FeedPolicy.matches(item, source: source.flatMap { sourceMap[$0] }, preferences: browsePreferences) && matchesAvailability(item.identity)
     }
   }
   public var availabilityRegions: [AvailabilityRegion] { streaming.regions }
@@ -80,7 +103,7 @@ public struct BulkEditResult: Identifiable, Sendable {
     preferences.availability = filter
     return true
   }
-  public func opened(_ id: MediaIdentity) { review = id }
+  public func opened(_ id: MediaIdentity) { review = canEdit(id, role: "status") ? id : nil }
   public func leaveUnchanged() { review = nil }
   public func applyFilters() async {
     guard let previous = refreshedPreferences, refreshedSection == section else {
@@ -89,10 +112,11 @@ public struct BulkEditResult: Identifiable, Sendable {
     }
     // Search, provider and offer filters are already applied by the local view.
     let changedFeedQuery = section == .feed && (
-      previous.kinds != preferences.kinds || previous.sources != preferences.sources ||
+      previous.kinds != preferences.kinds || effectiveFeedPreferences(previous).sources != feedPreferences.sources ||
       previous.statuses != preferences.statuses || previous.includeShorts != preferences.includeShorts
     )
-    if changedFeedQuery || previous.sort != preferences.sort {
+    let changedLibraryKinds = section == .library && previous.kinds != preferences.kinds
+    if changedFeedQuery || changedLibraryKinds || previous.sort != preferences.sort {
       await refresh(reuseSources: sourcesComplete && !loading)
     } else if previous.availability?.region != preferences.availability?.region {
       refreshedPreferences = preferences
@@ -127,11 +151,16 @@ public struct BulkEditResult: Identifiable, Sendable {
       let streams: [MediaQueryStream]
       if section == .feed {
         streams = FeedQueryPlan.streams(bindings: connection.bindings, metadata: connection.metadata,
-          sources: sources, preferences: preferences, now: now, calendar: calendar)
+          sources: sources, preferences: feedPreferences, now: now, calendar: calendar)
       } else {
         streams = connection.bindings.items.keys.sorted().compactMap { role in
           guard let kind = MediaKind(rawValue: role), let binding = connection.bindings.items[role],
             let status = binding.fields["status"], let deleted = binding.fields["deletedAt"] else { return nil }
+          if section == .library {
+            guard FeedPolicy.includes(kind, selected: preferences.kinds) else { return nil }
+          } else if kind.isLibraryOnly {
+            return nil
+          }
           var query = FeedQueryPlan.browse(binding: binding, sort: preferences.sort == .recommended ? .newest : preferences.sort)
           let statuses = binding.statuses.filter { section == .history ? !$0.value.isActive : true }.keys.sorted()
           guard !statuses.isEmpty else { return nil }
@@ -187,7 +216,7 @@ public struct BulkEditResult: Identifiable, Sendable {
       let parent = binding.fields["sourceID"], let release = binding.fields["release"],
       let season = binding.fields["season"], let number = binding.fields["episode"],
       let status = binding.fields["status"], let deleted = binding.fields["deletedAt"] else { return }
-    let shows = FeedPolicy.cards(items: visible, sources: sources, preferences: preferences, now: now, calendar: calendar).filter { $0.identity.kind == .tvShow }
+    let shows = FeedPolicy.cards(items: visible, sources: sources, preferences: feedPreferences, now: now, calendar: calendar).filter { $0.identity.kind == .tvShow }
     let dateOnly = connection.metadata[binding.table]?.first { $0.column == release }?.type == "date"
     let releasedBy = dateOnly ? FeedQueryPlan.day(now, calendar: calendar) : FeedQueryPlan.timestamp(now)
     let commonFilters = [
@@ -300,7 +329,7 @@ public struct BulkEditResult: Identifiable, Sendable {
     return episodes.filter { $0.source?.id == showID && $0.season == season && ($0.episode ?? 0) > 0 && $0.isActive && $0.release?.isReleased(at: now, calendar: calendar) == true }
   }
   public func canEdit(_ id: MediaIdentity, role: String) -> Bool {
-    guard workspace.isOnline, workspace.connection == connection.identity,
+    guard !id.kind.isLibraryOnly, workspace.isOnline, workspace.connection == connection.identity,
       let binding = connection.bindings.items[id.kind.rawValue], let column = binding.fields[role],
       connection.metadata[binding.table]?.first(where: { $0.column == column })?.readOnly == false else { return false }
     return connection.session.scopes.contains("tables:patch:\(binding.table):\(column)")

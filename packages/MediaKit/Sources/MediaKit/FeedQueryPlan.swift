@@ -29,8 +29,8 @@ public enum FeedQueryPlan {
     preferences: FeedPreferences, now: Date, calendar: Calendar) -> [MediaQueryStream] {
     var streams: [MediaQueryStream] = []
     for role in bindings.items.keys.sorted() {
-      guard let kind = MediaKind(rawValue: role), let binding = bindings.items[role],
-        preferences.kinds.isEmpty || preferences.kinds.contains(kind) || (kind == .tvEpisode && preferences.kinds.contains(.tvShow)),
+      guard let kind = MediaKind(rawValue: role), !kind.isLibraryOnly, let binding = bindings.items[role],
+        FeedPolicy.includes(kind, selected: preferences.kinds),
         let status = binding.fields["status"], let saved = binding.fields["saved"], let deleted = binding.fields["deletedAt"] else { continue }
       let groups: [[ConsumptionState]] = preferences.sort == .recommended
         ? [[.priority], [.inProgress], [.notStarted, .other]] : [[.priority, .inProgress, .notStarted, .other]]

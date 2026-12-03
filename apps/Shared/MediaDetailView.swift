@@ -37,7 +37,7 @@ struct MediaDetailView: View {
             }
             if let url = item.url {
               Button("Open original") {
-                library.opened(identity); openedExternal = true
+                library.opened(identity); openedExternal = library.review == identity
                 #if DEBUG
                 if model.synthetic == nil { openURL(url) }
                 #else
@@ -68,7 +68,7 @@ struct MediaDetailView: View {
           }
           #if DEBUG
           if let synthetic = model.synthetic { Button("Revoke preview access") { synthetic.nextWriteError = .revoked }.accessibilityIdentifier("fixture.revoke"); Button("Change preview profile") { synthetic.nextWriteError = .profileChanged }.accessibilityIdentifier("fixture.profile-change") }
-          if model.synthetic != nil && openedExternal { Button("Return to Media Center") { showReview = true; openedExternal = false }.accessibilityIdentifier("synthetic.return") }
+          if model.synthetic != nil && openedExternal { Button("Return to Media Center") { returnedFromExternal() }.accessibilityIdentifier("synthetic.return") }
           #endif
         }
         if identity.kind == .movie || identity.kind == .tvShow { StreamingAvailabilityView(library: library, identity: identity) }
@@ -112,16 +112,21 @@ struct MediaDetailView: View {
       }.padding(28)
     }.frame(minWidth: 320, idealWidth: 620, minHeight: 400)
       .task(id: identity) { await library.loadDetail(identity); if identity.kind == .tvShow { await library.loadEpisodes(showID: identity.id) } }
-      .onChange(of: scenePhase) { _, phase in if phase == .active && openedExternal { openedExternal = false; showReview = true } }
+      .onChange(of: scenePhase) { _, phase in if phase == .active { returnedFromExternal() } }
       #if os(macOS)
       // Switching apps does not change scenePhase on the Mac; returning activates the app.
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-        if openedExternal { openedExternal = false; showReview = true }
+        returnedFromExternal()
       }
       #endif
       .sheet(isPresented: $showFields) { MediaUserFieldsView(library: library, identity: identity) }
       .sheet(isPresented: $showReview) { review.onAppear { dateChoice = .existing } }
       .sheet(item: $seasonSelection) { selection in seasonPreview(selection.episodes) }
+  }
+  private func returnedFromExternal() {
+    guard openedExternal else { return }
+    openedExternal = false
+    showReview = library.canEdit(identity, role: "status")
   }
   private var adaptiveRow: AnyLayout {
     textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout())

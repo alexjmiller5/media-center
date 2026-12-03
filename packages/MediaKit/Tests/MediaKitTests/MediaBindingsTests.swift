@@ -141,8 +141,8 @@ private func itemBindings(_ extra: [String: String]) -> MediaBindings {
   #expect(throws: BindingError.missingField("tvShow", "saved")) {
     try missing.validate(scopes: scopes, metadata: itemMetadata())
   }
-  #expect(throws: BindingError.invalidRole("book")) {
-    try MediaBindings(items: ["book": bindings.items["tvShow"]!], sources: [:])
+  #expect(throws: BindingError.invalidRole("futureKind")) {
+    try MediaBindings(items: ["futureKind": bindings.items["tvShow"]!], sources: [:])
       .validate(scopes: scopes, metadata: itemMetadata())
   }
 }

@@ -15,7 +15,7 @@ import Observation
   public private(set) var writeAttempts = 0
   public private(set) var tables: [String: [CoreRow]] = [:]
   private var captures: [String: CaptureReceipt] = [:]
-  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000), streaming: Bool = false) throws {
+  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000), streaming: Bool = false, libraryCatalog: Bool = false) throws {
     self.now = now
     let statuses: [String: ConsumptionState] = ["Unseen": .notStarted, "Next": .priority, "Watching": .inProgress, "Finished": .finished, "Abandoned": .gaveUp, "Some watched": .watchedParts]
     let common = ["id":"id", "title":"heading", "status":"state", "saved":"kept", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at", "release":"released", "url":"link", "consumedAt":"completed", "note":"notes", "tags":"labels"]
@@ -30,6 +30,11 @@ import Observation
       "tvShow": .init(table: "series", fields: series, statuses: statuses),
       "tvEpisode": .init(table: "episodes", fields: episodes, statuses: statuses, durationUnit: .minutes)
     ], sources: ["feed": .init(table: "publishers", fields: source), "youtubeChannel": .init(table: "channels", fields: source), "tvShow": .init(table: "series", fields: source)])
+    if libraryCatalog {
+      let fields = common.filter { !["saved", "release", "url", "note", "tags"].contains($0.key) }
+      bindings.items["book"] = .init(table: "books", fields: fields, statuses: statuses)
+      bindings.items["podcastEpisode"] = .init(table: "podcasts", fields: common, statuses: statuses)
+    }
     if streaming {
       let engine = ["id":"id", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at"]
       func binding(_ table: String, _ fields: [String: String]) -> RecordBinding { .init(table: table, fields: engine.merging(fields) { _, new in new }) }
@@ -45,7 +50,7 @@ import Observation
       for (role, column) in binding.fields {
         scopes.insert("tables:read:\(binding.table):\(column)")
         scopes.insert("catalog:read:\(binding.table):\(column)")
-        let editable = ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince", "requestedAt"].contains(role)
+        let editable = !["books", "podcasts"].contains(binding.table) && ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince", "requestedAt"].contains(role)
         if editable { scopes.insert("tables:patch:\(binding.table):\(column)") }
         let type: String
         switch role {
@@ -81,6 +86,15 @@ import Observation
        "updated_at": .string(FeedQueryPlan.timestamp(now)), "hub_at": .null, "deleted_at": .null]
     }
     tables["reads"] = [row("article-one", "The quiet city", saved: true, parent: "publisher-one"), row("article-history", "A finished story", days: -10, status: "Finished", parent: "publisher-one")]
+    if libraryCatalog {
+      tables["reads", default: []] += (1...51).map { index in
+        row("article-extra-\(index)", "Article \(index)", days: -1, parent: "publisher-one")
+      }
+      tables["books"] = [row("book-one", "An illustrated atlas", status: "Next").filter { $0.key != "kept" }]
+      var podcast = row("podcast-one", "A weekly interview", days: -500, saved: true, status: "Watching")
+      podcast["completed"] = .string("2025-05-01")
+      tables["podcasts"] = [podcast]
+    }
     var video = row("video-one", "How a coastline changes", parent: "channel-one")
     video["seconds"] = .number(840); video["short"] = .bool(false)
     video["thumbnail"] = .string("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")

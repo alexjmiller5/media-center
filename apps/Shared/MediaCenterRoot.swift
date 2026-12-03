@@ -158,8 +158,8 @@ struct MediaLibraryView: View {
         Text("\(selectedItems.count) selected").font(.caption).foregroundStyle(.secondary)
         Spacer()
         Button("Open") { if let id = selectedItems.first { selection = .init(id: id) } }.keyboardShortcut(.return, modifiers: []).disabled(selectedItems.count != 1).accessibilityIdentifier("selection.open")
-        Button("Save selected") { saveSelection(true) }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(selectedItems.isEmpty || savingSelection || !library.workspace.isOnline).accessibilityIdentifier("selection.save")
-        Button("Unsave selected") { saveSelection(false) }.disabled(selectedItems.isEmpty || savingSelection || !library.workspace.isOnline).accessibilityIdentifier("selection.unsave")
+        Button("Save selected") { saveSelection(true) }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!canSaveSelection).accessibilityIdentifier("selection.save")
+        Button("Unsave selected") { saveSelection(false) }.disabled(!canSaveSelection).accessibilityIdentifier("selection.unsave")
       }.padding(12)
       List(selection: $selectedItems) { rows }
         .contextMenu(forSelectionType: MediaIdentity.self) { ids in
@@ -244,7 +244,11 @@ struct MediaLibraryView: View {
   private var displayedIDs: Set<MediaIdentity> {
     Set(library.section == .feed ? library.cards.map(\.identity) : library.section == .sources ? [] : library.matchingItems.map(\.identity))
   }
+  private var canSaveSelection: Bool {
+    !selectedItems.isEmpty && !savingSelection && selectedItems.allSatisfy { library.canEdit($0, role: "saved") }
+  }
   private func saveSelection(_ value: Bool) {
+    guard canSaveSelection else { return }
     let ids = selectedItems.sorted { ($0.kind.rawValue, $0.id) < ($1.kind.rawValue, $1.id) }
     savingSelection = true; selectionResults = []; selectionSaved = value
     Task { selectionResults = await library.save(ids, value: value); savingSelection = false }
@@ -307,7 +311,7 @@ struct MediaCardView: View {
 }
 
 private func kindLabel(_ kind: MediaKind) -> String {
-  switch kind { case .article: "Article"; case .youtubeVideo: "Video"; case .tvShow: "TV show"; case .tvEpisode: "TV episode"; case .movie: "Film"; case .podcastEpisode: "Podcast episode" }
+  switch kind { case .article: "Article"; case .youtubeVideo: "Video"; case .tvShow: "TV show"; case .tvEpisode: "TV episode"; case .movie: "Film"; case .podcastEpisode: "Podcast episode"; case .book: "Book" }
 }
 
 struct FeedFiltersView: View {
@@ -317,14 +321,19 @@ struct FeedFiltersView: View {
     NavigationStack {
       Form {
         Section("Media") {
-          ForEach(MediaKind.allCases.filter { $0 != .tvEpisode }, id: \.self) { kind in
+          ForEach(MediaKind.allCases.filter { $0 != .tvEpisode && (library.section == .library || !$0.isLibraryOnly) }, id: \.self) { kind in
             let configured = library.connection.bindings.items[kind.rawValue] != nil || (kind == .tvShow && library.connection.bindings.items[MediaKind.tvEpisode.rawValue] != nil)
             Toggle(kindLabel(kind), isOn: Binding(get: { library.preferences.kinds.contains(kind) }, set: { value in
               if value { library.preferences.kinds.insert(kind) } else { library.preferences.kinds.remove(kind) }
             })).disabled(!configured).accessibilityIdentifier("filter.\(kind.rawValue)")
             if !configured { Text("\(kindLabel(kind)) is not configured in Soma").font(.footnote).foregroundStyle(.secondary) }
           }
-          Text("No selection includes every type.").font(.footnote).foregroundStyle(.secondary)
+          if library.section == .library {
+            Button("All types") { library.preferences.kinds = [] }
+              .disabled(library.preferences.kinds.isEmpty).accessibilityIdentifier("filter.all")
+          } else {
+            Text("No selection includes every type.").font(.footnote).foregroundStyle(.secondary)
+          }
           Toggle("Include Shorts", isOn: $library.preferences.includeShorts)
         }
         StreamingFilterControls(library: library)
@@ -336,6 +345,19 @@ struct FeedFiltersView: View {
             }))
           }
         }
+        if library.section == .feed {
+          Section("Frequently Watched") {
+            if let preset = library.preferences.frequentlyWatched {
+              if preset.active {
+                Button("Clear preset filter") { library.setFrequentlyWatchedActive(false) }
+              } else {
+                Button("Apply preset") { library.setFrequentlyWatchedActive(true) }
+              }
+            }
+            Button("Save selected YouTube channels") { library.saveFrequentlyWatchedSelection() }
+              .disabled(!library.canSaveFrequentlyWatched)
+          }
+        }
         Section("Statuses") {
           ForEach(Array(Set(library.connection.bindings.items.values.flatMap { $0.statuses.keys })).sorted(), id: \.self) { status in
             Toggle(status, isOn: Binding(get: { library.preferences.statuses.contains(status) }, set: { value in
@@ -343,7 +365,7 @@ struct FeedFiltersView: View {
             }))
           }
         }
-      }.formStyle(.grouped).navigationTitle("Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.applyFilters() } }.accessibilityIdentifier("filters.done") } }
+      }.formStyle(.grouped).navigationTitle(library.section == .library ? "Library filters" : "Feed filters").toolbar { ToolbarItem { Button("Done") { dismiss(); Task { await library.applyFilters() } }.accessibilityIdentifier("filters.done") } }
     }.frame(minWidth: 320, minHeight: 420)
   }
 }

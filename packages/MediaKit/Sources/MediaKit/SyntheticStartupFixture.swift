@@ -36,6 +36,8 @@ import Observation
   var revocationStatus: Int?
   var replyCount = 0
   var replyError: (any Error)?
+  var itemRole = "article"
+  var omittedScopes: Set<String> = []
   var binding = RecordBinding(
     table: "items",
     fields: [
@@ -47,7 +49,7 @@ import Observation
   var scopes: [String] {
     (binding.fields.values.flatMap { ["tables:read:items:\($0)", "catalog:read:items:\($0)"] }
       + (source ?? [:]).values.flatMap { ["tables:read:channels:\($0)", "catalog:read:channels:\($0)"] })
-      .sorted() + extraScopes
+      .filter { !omittedScopes.contains($0) }.sorted() + extraScopes
   }
   func sessionReply() throws -> CoreSessionReply {
     .init(
@@ -83,7 +85,7 @@ import Observation
     return try sessionReply()
   }
   func consumerConfig() async throws -> CoreConsumerConfigReply {
-    let bindings = MediaBindings(items: ["article": binding], sources: [:])
+    let bindings = MediaBindings(items: [itemRole: binding], sources: [:])
     var value = try JSONDecoder().decode(
       [String: CoreJSONValue].self, from: JSONEncoder().encode(bindings))
     if let source {

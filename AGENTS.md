@@ -464,8 +464,14 @@ media kind still fails validation. The optional `seriesStatus` role (text or
 select, TMDB production values) feeds `TVProgress.seriesLabel`, the TV show
 card/detail label; `.youtubeVideo` `imageURL` thumbnails draw 16:9, other
 artwork square. Status mappings must equal the catalog's
-status options exactly. Reconnect checks the stored exact scope set
-and profile revision. One device credential is active per installation: a new
+status options exactly. Book and podcast-episode bindings are Library-only,
+require projected table and catalog reads, and do not require a saved role.
+A patch grant on a Library-only table is refused. Library kind changes replan
+its paged queries. Opening a Library-only link leaves consumption untouched.
+The connection-scoped Frequently Watched preset overlays only the Feed source
+filter. Clearing it restores the manual source selection without changing follows
+or offline downloads.
+Reconnect checks the stored exact scope set and profile revision. One device credential is active per installation: a new
 enrollment revokes earlier ones, and a credential that can no longer connect is
 revoked (or dropped once the service answers 401). A failed read during a session
 switches to cached pages; the next successful read on the validated session ends

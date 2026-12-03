@@ -3,6 +3,144 @@ import Testing
 @testable import MediaKit
 
 @Suite @MainActor struct MediaLibraryTests {
+  @Test func libraryKindFiltersReplanBeyondTheFirstMixedPage() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try SyntheticMediaService(libraryCatalog: true)
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: service.connection.identity, service: service)
+    let library = MediaLibrary(connection: service.connection, workspace: workspace, now: service.now)
+    let bookKind = try #require(MediaKind(rawValue: "book"))
+    let bookID = MediaIdentity(kind: bookKind, id: "book-one")
+    library.section = .library
+    await library.refresh()
+    #expect(library.visible.count == 50)
+    #expect(library.hasMore)
+    #expect(!library.matchingItems.contains { $0.identity == bookID })
+
+    library.preferences.kinds = [bookKind]
+    await library.applyFilters()
+    #expect(library.matchingItems.map(\.identity) == [bookID])
+    #expect(!library.hasMore)
+
+    library.preferences.kinds = [.article]
+    await library.applyFilters()
+    #expect(library.matchingItems.count == 50)
+    #expect(library.matchingItems.allSatisfy { $0.identity.kind == .article })
+    #expect(library.hasMore)
+    await library.loadMore()
+    #expect(library.matchingItems.count == 53)
+    #expect(!library.hasMore)
+
+    library.preferences.kinds = []
+    await library.applyFilters()
+    #expect(library.matchingItems.count == 50)
+    await library.loadMore()
+    #expect(library.matchingItems.contains { $0.identity == bookID })
+    #expect(library.matchingItems.contains { $0.identity == .init(kind: .article, id: "article-history") })
+    #expect(library.matchingItems.contains { $0.identity == .init(kind: .podcastEpisode, id: "podcast-one") })
+    #expect(!library.hasMore)
+  }
+
+  @Test(arguments: ["book", "podcastEpisode"])
+  func libraryOnlyDetailsNeverAdmitToFeedOrMutate(role: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try SyntheticMediaService(libraryCatalog: true)
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    let base = service.connection
+    let binding = try #require(base.bindings.items[role])
+    // Exercise the model guard even if presented with a stale connection that permits a patch.
+    var session = base.session
+    session.scopes.append(contentsOf: ["state", "completed"].map { "tables:patch:\(binding.table):\($0)" })
+    var metadata = base.metadata
+    metadata[binding.table] = try #require(metadata[binding.table]).map { property in
+      var property = property
+      if ["state", "completed"].contains(property.column) { property.readOnly = false }
+      return property
+    }
+    let connection = MediaConnection(identity: base.identity, session: session, bindings: base.bindings,
+      metadata: metadata, capabilities: base.capabilities)
+    try await workspace.connect(identity: connection.identity, service: service)
+    let library = MediaLibrary(connection: connection, workspace: workspace, now: service.now)
+    let kind = try #require(MediaKind(rawValue: role))
+    let id = MediaIdentity(kind: kind, id: role == "book" ? "book-one" : "podcast-one")
+    let before = service.tables
+
+    let streams = FeedQueryPlan.streams(
+      bindings: service.connection.bindings, metadata: service.connection.metadata,
+      sources: [], preferences: .init(), now: service.now, calendar: .current)
+    #expect(!streams.contains { $0.kind == kind })
+    await library.refresh()
+    #expect(!library.visible.contains { $0.identity.kind == kind })
+    #expect(!library.cards.contains { $0.identity.kind == kind })
+
+    library.section = .library
+    library.preferences.kinds = [kind]
+    await library.applyFilters()
+    await library.loadDetail(id)
+    let item = try #require(library.records[id]?.item)
+    #expect(item.url?.absoluteString == (role == "book" ? nil : "https://example.test/podcast-one"))
+    #expect(FeedPolicy.eligible(item: item, source: nil, now: service.now, calendar: .current).isEmpty)
+    library.opened(id)
+    #expect(library.review == nil)
+    #expect(!library.canEdit(id, role: "status"))
+    #expect(!(await library.setConsumption(id, status: "Finished", date: service.now)))
+    #expect((await library.save([id], value: true)).map(\.committed) == [false])
+    #expect(workspace.drafts.isEmpty)
+    #expect(service.writeAttempts == 0)
+    #expect(service.tables == before)
+  }
+
+  @Test func anActiveFrequentlyWatchedPresetRestoresSeparatelyFromManualFilters() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let service = try SyntheticMediaService()
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    let connection = service.connection
+    try await workspace.connect(identity: connection.identity, service: service)
+    let channel = SourceIdentity(kind: .youtubeChannel, id: "channel-one")
+    let publisher = SourceIdentity(kind: .feed, id: "publisher-one")
+    let original = service.tables
+    var manual = FeedPreferences()
+    manual.sources = [publisher]
+    let json = try JSONEncoder().encode(manual)
+    var disk = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+    let channels = try JSONSerialization.jsonObject(with: JSONEncoder().encode([channel]))
+    disk["frequentlyWatched"] = ["sources": channels, "active": true]
+    defaults.set(try JSONSerialization.data(withJSONObject: disk), forKey: "feed." + connection.identity.storageKey)
+
+    let library = MediaLibrary(connection: connection, workspace: workspace, now: service.now, defaults: defaults)
+    await library.refresh()
+    #expect(library.cards.map(\.identity) == [.init(kind: .youtubeVideo, id: "video-one")])
+    #expect(library.preferences.sources == [publisher])
+
+    library.setFrequentlyWatchedActive(false)
+    await library.applyFilters()
+    #expect(library.cards.map(\.identity) == [.init(kind: .article, id: "article-one")])
+
+    library.preferences.sources = [channel, publisher]
+    library.saveFrequentlyWatchedSelection()
+    #expect(library.preferences.frequentlyWatched?.sources == [channel])
+    library.preferences.sources = [publisher]
+    library.setFrequentlyWatchedActive(true)
+    await library.applyFilters()
+    #expect(library.cards.map(\.identity) == [.init(kind: .youtubeVideo, id: "video-one")])
+    let relaunched = MediaLibrary(connection: connection, workspace: workspace, now: service.now, defaults: defaults)
+    await relaunched.refresh()
+    #expect(relaunched.cards.map(\.identity) == [.init(kind: .youtubeVideo, id: "video-one")])
+    #expect(relaunched.preferences.sources == [publisher])
+    relaunched.setFrequentlyWatchedActive(false)
+    await relaunched.applyFilters()
+    #expect(relaunched.cards.map(\.identity) == [.init(kind: .article, id: "article-one")])
+    #expect(relaunched.preferences.frequentlyWatched?.sources == [channel])
+    #expect(service.writeAttempts == 0)
+    #expect(service.tables == original)
+  }
+
   @Test func refreshingKeepsVisibleCardsUntilReplacementArrives() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

@@ -6,6 +6,10 @@ public enum FeedReason: String, Codable, Hashable, Sendable {
 public enum FeedSort: String, Codable, CaseIterable, Sendable {
   case recommended, newest, oldest, shortest, longest
 }
+public struct FrequentlyWatchedPreset: Codable, Equatable, Sendable {
+  public let sources: Set<SourceIdentity>
+  public internal(set) var active = false
+}
 public struct FeedPreferences: Codable, Equatable, Sendable {
   public var kinds: Set<MediaKind> = []
   public var sources: Set<SourceIdentity> = []
@@ -14,6 +18,7 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
   public var search = ""
   public var sort: FeedSort = .recommended
   public var availability: AvailabilityPreferences? = nil
+  public internal(set) var frequentlyWatched: FrequentlyWatchedPreset?
   public init() {}
 }
 public struct FeedCard: Identifiable, Sendable {
@@ -40,7 +45,7 @@ public enum FeedPolicy {
     item: MediaItem, source: MediaSource?, now: Date,
     calendar: Calendar
   ) -> Set<FeedReason> {
-    guard !item.isDeleted, item.isActive else { return [] }
+    guard !item.identity.kind.isLibraryOnly, !item.isDeleted, item.isActive else { return [] }
     var reasons = Set<FeedReason>()
     if item.saved { reasons.insert(.saved) }
     if item.state == .inProgress { reasons.insert(.inProgress) }
@@ -110,15 +115,14 @@ public enum FeedPolicy {
     return cards.values.sorted { precedes($0, $1, sort: preferences.sort, calendar: calendar) }
   }
 
+  static func includes(_ kind: MediaKind, selected: Set<MediaKind>) -> Bool {
+    selected.isEmpty || selected.contains(kind) || (kind == .tvEpisode && selected.contains(.tvShow))
+  }
+
   static func matches(_ item: MediaItem, source: MediaSource?, preferences: FeedPreferences)
     -> Bool
   {
-    let kind = item.identity.kind == .tvEpisode ? MediaKind.tvShow : item.identity.kind
-    if !preferences.kinds.isEmpty && !preferences.kinds.contains(kind)
-      && !preferences.kinds.contains(item.identity.kind)
-    {
-      return false
-    }
+    guard includes(item.identity.kind, selected: preferences.kinds) else { return false }
     let sourceID =
       item.source
       ?? (item.identity.kind == .tvShow ? SourceIdentity(kind: .tvShow, id: item.identity.id) : nil)
