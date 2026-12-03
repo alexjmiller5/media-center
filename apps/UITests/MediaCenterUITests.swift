@@ -293,7 +293,11 @@ import XCTest
     XCTAssertTrue(status.waitForExistence(timeout: 10))
     XCTAssertEqual(writes, "Writes: 1")
     press("media.fields")
+    #if os(macOS)
+    let recordDate = ui.checkBoxes["Record a date"].firstMatch
+    #else
     let recordDate = ui.switches["Record a date"].firstMatch
+    #endif
     XCTAssertTrue(recordDate.waitForExistence(timeout: 10))
     XCTAssertEqual(recordDate.value as? String ?? (recordDate.value as? NSNumber)?.stringValue, "0")
   }
