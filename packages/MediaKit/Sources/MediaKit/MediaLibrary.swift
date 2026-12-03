@@ -189,26 +189,50 @@ public struct BulkEditResult: Identifiable, Sendable {
       let status = binding.fields["status"], let deleted = binding.fields["deletedAt"] else { return }
     let shows = FeedPolicy.cards(items: visible, sources: sources, preferences: preferences, now: now, calendar: calendar).filter { $0.identity.kind == .tvShow }
     let dateOnly = connection.metadata[binding.table]?.first { $0.column == release }?.type == "date"
-    for show in shows {
-      let query = RowQuery(table: binding.table, columns: Set(binding.fields.values).sorted(),
-        filter: FeedQueryPlan.all([
-          FeedQueryPlan.predicate(parent, "eq", .string(show.identity.id)),
-          FeedQueryPlan.predicate(deleted, "is_null", .bool(true)),
-          FeedQueryPlan.predicate(status, "in", .array(binding.statuses.filter { $0.value.isActive }.keys.sorted().map(CoreJSONValue.string))),
-          FeedQueryPlan.predicate(release, "lte", .string(dateOnly ? FeedQueryPlan.day(now, calendar: calendar) : FeedQueryPlan.timestamp(now))),
-          FeedQueryPlan.predicate(season, "gte", .number(1)), FeedQueryPlan.predicate(number, "gte", .number(1))
-        ]), order: [.init(column: season, direction: "asc"), .init(column: number, direction: "asc")], limit: 1)
-      let key = "next:\(show.identity.id)"
-      await workspace.load(query, key: key, cacheKey: key)
-      guard generation == self.generation else { return }
-      guard let page = workspace.rows[key] else { throw workspace.error ?? HubError.unavailable }
-      if let row = page.rows.first {
+    let releasedBy = dateOnly ? FeedQueryPlan.day(now, calendar: calendar) : FeedQueryPlan.timestamp(now)
+    let commonFilters = [
+      FeedQueryPlan.predicate(deleted, "is_null", .bool(true)),
+      FeedQueryPlan.predicate(status, "in", .array(binding.statuses.filter { $0.value.isActive }.keys.sorted().map(CoreJSONValue.string))),
+      FeedQueryPlan.predicate(release, "lte", .string(releasedBy)),
+      FeedQueryPlan.predicate(season, "gte", .number(1)),
+      FeedQueryPlan.predicate(number, "gte", .number(1)),
+    ]
+    let columns = Set(binding.fields.values).sorted()
+    let maxConcurrentReads = 4
+    for offset in stride(from: 0, to: shows.count, by: maxConcurrentReads) {
+      try Task.checkCancellation()
+      let batch = shows.dropFirst(offset).prefix(maxConcurrentReads)
+      let pages = await withTaskGroup(of: (Int, Result<RowPage, any Error>).self) { group in
+        for (index, show) in batch.enumerated() {
+          let query = RowQuery(table: binding.table, columns: columns,
+            filter: FeedQueryPlan.all([FeedQueryPlan.predicate(parent, "eq", .string(show.identity.id))] + commonFilters),
+            order: [.init(column: season, direction: "asc"), .init(column: number, direction: "asc")], limit: 1)
+          let key = "next:\(show.identity.id)"
+          group.addTask { @Sendable in
+            (index, await self.loadNextEpisodePage(query, key: key, generation: generation))
+          }
+        }
+        var pages: [(Int, Result<RowPage, any Error>)] = []
+        for await page in group { pages.append(page) }
+        return pages.sorted { $0.0 < $1.0 }
+      }
+      guard generation == self.generation, workspace.connection == connection.identity else { return }
+      try Task.checkCancellation()
+      for (_, result) in pages {
+        guard let row = try result.get().rows.first else { continue }
         let record = try MediaRecord(kind: .tvEpisode, row: row, binding: binding)
         records[record.item.identity] = record
         nextEpisodes.removeAll { $0.source == record.item.source }
         nextEpisodes.append(record.item)
       }
     }
+  }
+  private func loadNextEpisodePage(_ query: RowQuery, key: String, generation: Int) async -> Result<RowPage, any Error> {
+    guard generation == self.generation, !Task.isCancelled else { return .failure(CancellationError()) }
+    await workspace.load(query, key: key, cacheKey: key)
+    guard generation == self.generation, !Task.isCancelled else { return .failure(CancellationError()) }
+    guard let page = workspace.rows[key] else { return .failure(workspace.error ?? HubError.unavailable) }
+    return .success(page)
   }
   private func loadSources(generation: Int) async throws {
     var loaded: [MediaSource] = []; var complete = true

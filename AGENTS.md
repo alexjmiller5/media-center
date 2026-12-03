@@ -79,7 +79,8 @@ Refreshing the same view keeps visible cards until its first replacement page ar
 Filter application immediately narrows the existing cards, reuses complete source lists
 and replans only for query changes. Search, provider and offer filters run locally.
 The feed pager fetches up to four independent heads concurrently and retains global
-ordering. Failed refreshes show the incomplete state.
+ordering. Next-episode lookups also run in batches of up to four per refresh,
+applying the results in feed order. Failed refreshes show the incomplete state.
 Mac lists support native keyboard selection. Explicit Save/Unsave on selected
 items applies independent revision-checked patches and reports each rejected
 item; it never changes consumption or source follows. Unconfigured media types

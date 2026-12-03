@@ -103,6 +103,24 @@ import Testing
     #expect(library.cards.map(\.identity) == matching)
   }
 
+  @Test func nextEpisodeLookupsOverlapWithoutExceedingFourReads() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try PausedLibraryService()
+    service.extraShows = 5
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: service.base.connection.identity, service: service)
+    let library = MediaLibrary(connection: service.base.connection, workspace: workspace, now: service.base.now)
+
+    await library.refresh()
+
+    #expect(service.nextEpisodeReads == 6)
+    #expect(service.peakNextEpisodeReads == 4)
+    #expect(library.cards.first { $0.identity.id == "show-one" }?.nextEpisode?.title == "First light")
+    #expect(library.cards.filter { $0.identity.id.hasPrefix("extra-show-") }.count == 5)
+    #expect(!library.incomplete)
+  }
+
   @Test func explicitActionsAndPartialBulkReceipts() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -344,6 +362,10 @@ import Testing
   var pause = false
   var empty = false
   var pending: CheckedContinuation<Void, Never>?
+  var extraShows = 0
+  var nextEpisodeReads = 0
+  var peakNextEpisodeReads = 0
+  private var activeNextEpisodeReads = 0
   init() throws { base = try SyntheticMediaService() }
   func query(_ request: RowQuery) async throws -> RowPage {
     queriedTables.append(request.table)
@@ -352,7 +374,25 @@ import Testing
       await withCheckedContinuation { pending = $0 }
     }
     if empty { return .init(rows: [], nextCursor: nil) }
-    return try await base.query(request)
+    if extraShows > 0, request.table == "episodes", request.limit == 1 {
+      nextEpisodeReads += 1
+      activeNextEpisodeReads += 1
+      peakNextEpisodeReads = max(peakNextEpisodeReads, activeNextEpisodeReads)
+      defer { activeNextEpisodeReads -= 1 }
+      try await Task.sleep(for: .milliseconds(40))
+      return try await base.query(request)
+    }
+    let page = try await base.query(request)
+    if extraShows > 0, request.table == "series", request.columns.contains("state"),
+      let model = base.tables["series"]?.first, case .object(let filter)? = request.filter,
+      case .array(let clauses)? = filter["and"],
+      clauses.contains(FeedQueryPlan.predicate("state", "in", .array([.string("Next")]))) {
+      let newShows: [CoreRow] = (1...extraShows).map { index in
+        model.merging(["id": .string("extra-show-\(index)"), "state": .string("Next")]) { _, value in value }
+      }
+      return .init(rows: page.rows + newShows, nextCursor: page.nextCursor)
+    }
+    return page
   }
   func patch(_ edit: ConditionalEdit) async throws -> PatchReceipt { try await base.patch(edit) }
   func submitCapture(_ request: CaptureRequest) async throws -> CaptureReceipt { try await base.submitCapture(request) }
