@@ -98,11 +98,14 @@ def _sync_provenance(hub, source_table, item_table, parent, new_ids, out) -> Non
 
 def sync_tv(hub: CachedHub, http: httpx.Client, key: str) -> dict:
     shows = hub.pull("tv_shows", ["id"])
+    episode_facts = ["air_date", "title", "runtime_min"]
+    if hub.episode_stills:
+        episode_facts.append("still_url")
     stored = {
         e["id"]: e
         for e in hub.pull(
             "tv_episodes",
-            ["id", "show_id", "air_date", "title", "runtime_min", "deleted_at"],
+            ["id", "show_id", "deleted_at", *episode_facts],
             include_deleted=True,
         )
     }
@@ -115,7 +118,8 @@ def sync_tv(hub: CachedHub, http: httpx.Client, key: str) -> dict:
             rows = []
             updates = []
             for n in tmdb.season_numbers(show):
-                for row in tmdb.episode_rows(s["id"], tmdb.season_episodes(s["id"], n, key, http)):
+                episodes = tmdb.season_episodes(s["id"], n, key, http)
+                for row in tmdb.episode_rows(s["id"], episodes, include_stills=hub.episode_stills):
                     if row["id"] not in known:
                         rows.append(row)
                     elif old := stored.get(row["id"]):
@@ -123,7 +127,7 @@ def sync_tv(hub: CachedHub, http: httpx.Client, key: str) -> dict:
                             continue
                         facts = {
                             col: row[col]
-                            for col in ("air_date", "title", "runtime_min")
+                            for col in episode_facts
                             if row[col] not in (None, "")
                             and row[col] != old.get(col)
                             and (col != "runtime_min" or row[col] > 0)

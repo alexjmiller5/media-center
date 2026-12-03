@@ -1,10 +1,13 @@
 """TMDB season listings for tv_episodes rows. Plain Python, no Modal."""
 
+import re
+
 import httpx
 
 from core.hub import now_iso
 
 BASE = "https://api.themoviedb.org/3"
+STILL_PATH = re.compile(r"/[A-Za-z0-9_-]+[.](?:jpg|png)")
 
 
 def show(show_id: str, key: str, http: httpx.Client) -> dict:
@@ -23,9 +26,9 @@ def season_episodes(show_id: str, n: int, key: str, http: httpx.Client) -> list[
     return resp.json().get("episodes") or []
 
 
-def episode_rows(show_id: str, episodes: list[dict]) -> list[dict]:
+def episode_rows(show_id: str, episodes: list[dict], *, include_stills: bool = False) -> list[dict]:
     stamp = now_iso()
-    return [
+    rows = [
         {
             "id": str(e["id"]),
             "show_id": show_id,
@@ -39,3 +42,13 @@ def episode_rows(show_id: str, episodes: list[dict]) -> list[dict]:
         }
         for e in episodes
     ]
+
+    if include_stills:
+        for episode, row in zip(episodes, rows, strict=True):
+            path = episode.get("still_path")
+            row["still_url"] = (
+                f"https://image.tmdb.org/t/p/w300{path}"
+                if isinstance(path, str) and STILL_PATH.fullmatch(path)
+                else None
+            )
+    return rows

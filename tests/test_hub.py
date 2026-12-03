@@ -98,3 +98,20 @@ def test_imported_from_row_shape():
     assert json.loads(row["detail"]) == {"created_row": 1}
     assert row["field"] is None
     assert row["updated_at"].endswith("Z")
+
+
+@pytest.mark.parametrize(
+    ("scopes", "enabled"),
+    [
+        (["tables:write:tv_episodes"], False),
+        (["tables:read:tv_episodes:still_url"], False),
+        (["tables:read:tv_episodes:still_url", "tables:write:tv_episodes"], True),
+        (None, False),
+    ],
+)
+def test_episode_stills_requires_the_exact_optional_grants(scopes, enabled):
+    def handler(request):
+        assert request.method == "GET" and request.url.path == "/v1/session"
+        return httpx.Response(200, json={"scopes": scopes})
+
+    assert make_client(handler).episode_stills_enabled() is enabled

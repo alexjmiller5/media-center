@@ -140,7 +140,11 @@ There is no analytics SDK or mobile notification permission.
   missing, unreadable or other-endpoint state file means one full read of the
   tables, never an error. A new read column goes into `READS`, which re-reads
   that table in full once, and into `docs/poller-profile.json` under a new
-  profile ID (`test_poller_profile_reads_exactly_the_cached_columns`).
+  profile ID (`test_poller_profile_reads_exactly_the_cached_columns`). Optional
+  still backfill checks the enrolled token for `tables:read:tv_episodes:still_url`
+  and `tables:write:tv_episodes` before expanding the cached projection. A
+  changed projection causes one full episode pull; older profiles retain their
+  existing projection.
 - **Catalog every tracked source regardless of follow or user status.**
   `follow` only gates the reader's feed. Known items are never reinitialized;
   ingestion preserves user status, watched/read dates, notes and tags.
@@ -148,7 +152,9 @@ There is no analytics SDK or mobile notification permission.
   backfills are retried without a separate completion flag. For known live
   episodes whose pulled `show_id` matches, it refreshes changed `air_date`,
   `title` and positive `runtime_min` values. Null/empty facts and zero/negative
-  runtimes never clear existing values. These sparse patches contain only
+  runtimes never clear existing values. With the optional episode-still grant,
+  TMDB stills refresh in the same sparse pass; missing or invalid still paths
+  do not clear existing images. These sparse patches contain only
   changed source facts plus `id`/`updated_at`, never parent, season/episode,
   user fields or `deleted_at`. Refreshes do not count as new episodes.
 - YouTube thumbnail URLs use the highest resolution advertised in the uploads

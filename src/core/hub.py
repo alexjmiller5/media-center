@@ -78,6 +78,19 @@ class HubClient:
             raise ValueError("Incomplete identity read")
         return row
 
+    def episode_stills_enabled(self) -> bool:
+        """Old consumer grants can keep running without the optional still column."""
+        try:
+            response = self._http.get(f"{self.url}/v1/session", headers=self._headers)
+            response.raise_for_status()
+            session = response.json()
+        except (httpx.HTTPError, ValueError):
+            return False
+        scopes = session.get("scopes") if isinstance(session, dict) else None
+        return isinstance(scopes, list) and (
+            "tables:read:tv_episodes:still_url" in scopes and "tables:write:tv_episodes" in scopes
+        )
+
     def availability_config(self) -> dict | None:
         response = self._http.get(f"{self.url}/v1/consumer/config", headers=self._headers)
         if response.status_code == 404:
@@ -151,8 +164,12 @@ class CachedHub:
     caller saves between runs; losing it costs one full read.
     """
 
-    def __init__(self, hub: HubClient, state: dict | None = None):
+    def __init__(self, hub: HubClient, state: dict | None = None, *, episode_stills: bool = False):
         self._hub = hub
+        self.episode_stills = episode_stills
+        self._reads = READS
+        if episode_stills:
+            self._reads = {**READS, "tv_episodes": [*READS["tv_episodes"], "still_url"]}
         if (state or {}).get("v") != STATE_VERSION or state.get("endpoint") != hub.url:
             state = {}
         self._pull = state.get("pull") or {"v": 1, "endpoint": hub.url, "tables": {}}
@@ -182,7 +199,7 @@ class CachedHub:
         if not stale:
             return
         out = pull_tables(
-            self._hub.url, None, {t: READS[t] for t in stale}, self._pull, post=self._post
+            self._hub.url, None, {t: self._reads[t] for t in stale}, self._pull, post=self._post
         )
         for table, change in out["changes"].items():
             rows = {} if change["full"] else self._rows.get(table, {})
@@ -194,7 +211,7 @@ class CachedHub:
         self._fresh.update(stale)
 
     def pull(self, table: str, columns: list[str], *, include_deleted: bool = False) -> list[dict]:
-        if unknown := set(columns) - {"id", "hub_at", "deleted_at", *READS[table]}:
+        if unknown := set(columns) - {"id", "hub_at", "deleted_at", *self._reads[table]}:
             raise ValueError(f"the {table} copy holds no {sorted(unknown)}")
         self.refresh([table])
         return [

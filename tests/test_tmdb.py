@@ -54,3 +54,22 @@ def test_episode_rows_shape():
     assert rows[0]["runtime_min"] == first["runtime"]
     assert rows[0]["status"] == "Not Started"
     assert rows[0]["updated_at"].endswith("Z")
+
+
+def test_episode_stills_are_opt_in_and_use_only_tmdb_paths():
+    episode = fixture("tmdb_season.json")["episodes"][0]
+    rows = tmdb.episode_rows(
+        "76479",
+        [
+            {**episode, "still_path": "/episodeFrame.jpg"},
+            {**episode, "still_path": None},
+            {**episode, "still_path": "//evil.test/episode.jpg"},
+        ],
+        include_stills=True,
+    )
+    assert [row["still_url"] for row in rows] == [
+        "https://image.tmdb.org/t/p/w300/episodeFrame.jpg",
+        None,
+        None,
+    ]
+    assert "still_url" not in tmdb.episode_rows("76479", [episode])[0]

@@ -18,6 +18,7 @@ class FakeHub:
 
     reads = {"requests": 0, "rows": 0}
     state = {}
+    episode_stills = False
 
     def __init__(self, tables, reject=None):
         self.tables = tables  # table -> list[dict]
@@ -859,3 +860,38 @@ def test_feed_logs_use_stable_opaque_source_ids():
         {"event": "feed_synced", "feed": first, "new": 1, "log_level": "info"},
         {"event": "feed_synced", "feed": second, "new": 0, "log_level": "info"},
     ]
+
+
+def test_sync_tv_updates_still_without_clearing_old_images_or_user_fields():
+    show_id = "76479"
+    episode = fx("tmdb_season.json")["episodes"][0]
+    id_ = str(episode["id"])
+    old = {
+        "title": episode["name"],
+        "air_date": episode["air_date"],
+        "runtime_min": episode["runtime"],
+        "id": id_,
+        "show_id": show_id,
+        "status": "Finished",
+        "still_url": "https://image.tmdb.org/t/p/w300/previous.jpg",
+    }
+    missing = {**episode, "still_path": None}
+    changed = {**episode, "still_path": "/newFrame.jpg"}
+    for provider, expected in (
+        (missing, []),
+        (changed, [{"id": id_, "still_url": "https://image.tmdb.org/t/p/w300/newFrame.jpg"}]),
+    ):
+        hub = FakeHub({"tv_shows": [{"id": show_id}], "tv_episodes": [old.copy()]})
+        hub.episode_stills = True
+        http = http_for(
+            [
+                (f"/tv/{show_id}/season/1", {"episodes": [provider]}),
+                (f"/tv/{show_id}?", {"seasons": [{"season_number": 1}]}),
+            ]
+        )
+        assert pipeline.sync_tv(hub, http, "KEY")["failed"] == 0
+        assert [
+            {k: v for k, v in row.items() if k != "updated_at"}
+            for row in hub.pushed.get("tv_episodes", [])
+        ] == expected
+        assert hub.tables["tv_episodes"][0]["status"] == "Finished"

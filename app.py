@@ -41,7 +41,7 @@ def _run() -> dict:
     loaded = load_state(STATE_FILE)
     availability_state = loaded.get("availability", {})
     client = HubClient(settings.soma_hub_url, settings.soma_hub_token)
-    hub = CachedHub(client, loaded)
+    hub = CachedHub(client, loaded, episode_stills=client.episode_stills_enabled())
     with httpx.Client(
         timeout=30, follow_redirects=True, headers={"User-Agent": "media-center/0.2"}
     ) as http:
