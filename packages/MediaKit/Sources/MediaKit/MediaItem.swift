@@ -10,6 +10,13 @@ public struct MediaIdentity: Hashable, Codable, Sendable {
     self.kind = kind
     self.id = id
   }
+
+  public var tmdbMovieURL: URL? {
+    guard kind == .movie, let number = UInt64(id), number > 0, String(number) == id else {
+      return nil
+    }
+    return URL(string: "https://www.themoviedb.org/movie/\(number)")
+  }
 }
 public enum SourceKind: String, Codable, Sendable { case tvShow, youtubeChannel, feed }
 public struct SourceIdentity: Hashable, Codable, Sendable {

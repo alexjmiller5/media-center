@@ -86,3 +86,12 @@ private var recordRow: CoreRow {
     try MediaRecord(kind: .tvShow, row: row, binding: binding)
   }
 }
+
+@Test func tmdbMovieLinkUsesOnlyCanonicalMovieIDs() {
+  let movie = MediaIdentity(kind: .movie, id: "42")
+  #expect(movie.tmdbMovieURL?.absoluteString == "https://www.themoviedb.org/movie/42")
+  #expect(MediaIdentity(kind: .tvShow, id: "42").tmdbMovieURL == nil)
+  for id in ["", "0", "+42", "042", "42/watch", "42?other=1"] {
+    #expect(MediaIdentity(kind: .movie, id: id).tmdbMovieURL == nil)
+  }
+}

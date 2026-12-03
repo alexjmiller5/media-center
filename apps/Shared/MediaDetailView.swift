@@ -31,6 +31,10 @@ struct MediaDetailView: View {
           }
           if let duration = item.durationMinutes { Text("\(Int(duration.rounded())) minutes").foregroundStyle(.secondary) }
           adaptiveRow {
+            if let movieURL = item.identity.tmdbMovieURL, movieURL != item.url {
+              Link("Movie details on TMDB", destination: movieURL)
+                .accessibilityIdentifier("media.tmdb")
+            }
             if let url = item.url {
               Button("Open original") {
                 library.opened(identity); openedExternal = true
