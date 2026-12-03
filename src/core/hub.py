@@ -52,6 +52,32 @@ class HubClient:
         resp.raise_for_status()
         return resp.json()
 
+    def read_row(self, table: str, identity: str, columns: list[str]) -> dict | None:
+        """Bounded exact identity read, including explicit tombstone evidence."""
+        selected = sorted({"id", "deleted_at", *columns})
+        result = self.post(
+            "/v1/rows/pull",
+            {
+                "table": table,
+                "columns": selected,
+                "where": {"id": identity},
+                "limit": 2,
+            },
+        )
+        rows = result.get("rows")
+        if not isinstance(rows, list) or len(rows) > 1:
+            raise ValueError("Invalid identity read")
+        if not rows:
+            return None
+        row = rows[0]
+        if (
+            not isinstance(row, dict)
+            or row.get("id") != identity
+            or not set(selected).issubset(row)
+        ):
+            raise ValueError("Incomplete identity read")
+        return row
+
     def availability_config(self) -> dict | None:
         response = self._http.get(f"{self.url}/v1/consumer/config", headers=self._headers)
         if response.status_code == 404:

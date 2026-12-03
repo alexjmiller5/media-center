@@ -501,3 +501,9 @@ Only a resolver's identity plus revision proof produces Saved. Interrupted
 primary writes reconcile complete requested values and explicit live tombstone
 metadata without mutation replay. This module does not configure or expose an
 HTTP endpoint by itself; no source change enables gateway or provider access.
+
+`core.capture_write.save_media` uses the existing HubClient with exact projected
+identity reads, insert-only new rows and revision-guarded sparse patches. Existing
+status and unknown consumption dates survive unrelated saves. Missing readback,
+metadata, revision proof or ambiguous replies stay non-success; tombstones and
+forbidden fields never mutate. No mutation retry or row-push fallback exists.
