@@ -52,6 +52,15 @@ class HubClient:
         resp.raise_for_status()
         return resp.json()
 
+    def verify_capture_scope(self, *, profile, scopes, policy):
+        from core.capture_authority import verify_capture_session
+
+        response = self._http.get(
+            f"{self.url}/v1/session", headers=self._headers, follow_redirects=False, timeout=10
+        )
+        response.raise_for_status()
+        verify_capture_session(response.json(), profile=profile, scopes=scopes, policy=policy)
+
     def read_row(self, table: str, identity: str, columns: list[str]) -> dict | None:
         """Bounded exact identity read, including explicit tombstone evidence."""
         selected = sorted({"id", "deleted_at", *columns})
