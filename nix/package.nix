@@ -1,8 +1,8 @@
 { lib, stdenvNoCC, fetchurl, unzip
 # Set to the latest published release (the GitHub asset and its SHA256SUMS entry).
-, version ? "0.2.0"
+, version ? "0.3.0"
 , url ? "https://github.com/alexjmiller5/media-center/releases/download/v${version}/MediaCenter-v${version}.zip"
-, hash ? "sha256-Syuhj09HaA77QaE+oUA83mbkVzQMv80fwPsRp+VFsCY="
+, hash ? "sha256-TBfO/D20oQQ36Gbywpr9fjlmS2a6oKUEcRBM1Yiaas8="
 }:
 stdenvNoCC.mkDerivation {
   pname = "media-center";
