@@ -4,10 +4,87 @@ import Testing
 @testable import MediaKit
 
 @Suite @MainActor struct EnrollmentSessionTests {
+  private func configureLegacyPodcast(_ fixture: EnrollmentFixture, profile: String) {
+    fixture.profile = profile
+    fixture.itemRole = "podcastEpisode"
+    fixture.binding.table = "podcast_episodes"
+    fixture.binding.fields.merge(["consumedAt": "date_listened", "note": "note", "tags": "tags"]) { _, new in new }
+    fixture.writableColumns = ["date_listened", "note", "saved", "status", "tags"]
+    fixture.extraScopes = fixture.writableColumns.sorted().map { "tables:patch:podcast_episodes:\($0)" }
+  }
+
+  @Test(arguments: ["media-center", "media-center-streaming", "media-center-streaming-stills"])
+  func existingPodcastCredentialsSurviveStartupWithoutWritableLibraryActions(profile: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = EnrollmentFixture()
+    configureLegacyPodcast(fixture, profile: profile)
+    fixture.token = "synthetic-existing-device"
+    let id = MediaIdentity(kind: .podcastEpisode, id: "episode-one")
+    let row: CoreRow = [
+      "id": .string(id.id), "title": .string("Existing episode"), "status": .string("Unseen"),
+      "saved": .bool(true), "date_listened": .string("2025-06-01"), "tags": .null, "note": .null,
+      "updated_at": .string("2025-06-01T00:00:00.000Z"), "hub_at": .null, "deleted_at": .null,
+    ]
+    fixture.rows = [row]
+    let receipt = CoreEnrollmentProfileReceipt(id: profile, revision: fixture.revision)
+    let approved = CoreSessionInfo(name: "device", scopes: fixture.scopes,
+      replica: .init(allowed: false, reason: nil), enrollmentProfile: receipt)
+    let endpoint = try #require(URL(string: "https://example.test"))
+    let credential = StoredCredential(endpoint: endpoint, profile: profile, token: fixture.token,
+      state: .active, session: approved)
+    let store = MemoryCredentialStore()
+    try store.save(credential)
+    let session = try EnrollmentSession(store: store, factory: { _, _ in fixture })
+    let model = MediaCenterModel(enrollment: session, storageRoot: root)
+    await model.start()
+    #expect(session.state == .connected)
+    #expect(session.failure == nil)
+    #expect(session.connection?.session.enrollmentProfile == receipt)
+    #expect(session.connection.map { Set($0.session.scopes) } == Set(approved.scopes))
+    #expect(store.records[credential.id]?.state == .active)
+    #expect(fixture.revokes == 0)
+    let library = try #require(model.library)
+    #expect(library.cards.isEmpty)
+    library.section = .library
+    await library.refresh()
+    #expect(library.matchingItems.map(\.identity) == [id])
+    #expect(library.records[id]?.row == row)
+    library.opened(id)
+    #expect(library.review == nil)
+    for role in ["consumedAt", "note", "saved", "status", "tags"] {
+      #expect(!library.canEdit(id, role: role))
+    }
+    #expect(!(await library.setConsumption(id, status: "Done", date: nil)))
+    #expect(!(await library.edit(id, role: "note", value: .string("Changed"))))
+    #expect((await library.save([id], value: false)).map(\.committed) == [false])
+    #expect(library.workspace.drafts.isEmpty)
+    #expect(fixture.writeAttempts == 0)
+    #expect(fixture.rows == [row])
+  }
+
+  @Test(arguments: ["unmapped", "writableAlias", "unknownProfile"])
+  func legacyPodcastExceptionCannotAuthorizeExtraWrites(fault: String) async throws {
+    let fixture = EnrollmentFixture()
+    configureLegacyPodcast(fixture, profile: fault == "unknownProfile" ? "media-center-library" : "media-center-streaming-stills")
+    if fault == "unmapped" { fixture.extraScopes.append("tables:patch:podcast_episodes:title") }
+    if fault == "writableAlias" { fixture.additionalItems["article"] = fixture.binding }
+    let session = try EnrollmentSession(store: MemoryCredentialStore(), factory: { _, token in
+      fixture.token = token
+      return fixture
+    })
+    let endpoint = try #require(URL(string: "https://example.test"))
+    _ = try session.begin(endpoint: endpoint, name: "Fixture", profile: fixture.profile)
+    await session.poll()
+    #expect(session.state == .failed)
+    #expect(session.failure == "grants: forbidden")
+  }
+
   @Test(arguments: ["book", "podcastEpisode"])
   func libraryOnlyEnrollmentRequiresExactReadsAndRefusesPatchGrants(role: String) async throws {
     let fixture = EnrollmentFixture()
     fixture.itemRole = role
+    fixture.profile = "media-center-library"
     if role == "book" { fixture.binding.fields.removeValue(forKey: "saved") }
     let store = MemoryCredentialStore()
     let session = try EnrollmentSession(store: store, factory: { _, token in
@@ -15,21 +92,21 @@ import Testing
       return fixture
     })
     let endpoint = try #require(URL(string: "https://example.test"))
-    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    _ = try session.begin(endpoint: endpoint, name: "Fixture", profile: fixture.profile)
     await session.poll()
     #expect(session.state == .connected)
     #expect(session.connection?.bindings.items[role]?.table == "items")
     await session.disconnect()
 
     fixture.extraScopes = ["tables:patch:items:status"]
-    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    _ = try session.begin(endpoint: endpoint, name: "Fixture", profile: fixture.profile)
     await session.poll()
     #expect(session.state == .failed)
     #expect(session.failure == "grants: forbidden")
 
     fixture.extraScopes = []
     fixture.omittedScopes = ["tables:read:items:hub_at"]
-    _ = try session.begin(endpoint: endpoint, name: "Fixture")
+    _ = try session.begin(endpoint: endpoint, name: "Fixture", profile: fixture.profile)
     await session.poll()
     #expect(session.state == .failed)
     #expect(session.connection == nil)

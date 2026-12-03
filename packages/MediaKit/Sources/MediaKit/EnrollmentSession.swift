@@ -285,6 +285,21 @@ public struct PendingApproval: Equatable, Sendable {
     default: return String(describing: error)
     }
   }
+  /// Deployed profiles can retain their exact Podcast grants. The Library still denies
+  /// Podcast actions, so the same table must never be reachable through another binding.
+  private static func legacyPodcastPatchGrants(profile: String, bindings: MediaBindings) -> Set<String> {
+    let podcastRole = MediaKind.podcastEpisode.rawValue
+    guard ["media-center", "media-center-streaming", "media-center-streaming-stills"].contains(profile),
+      let podcast = bindings.items[podcastRole],
+      !bindings.items.contains(where: { $0.key != podcastRole && $0.value.table == podcast.table }),
+      !bindings.sources.values.contains(where: { $0.table == podcast.table }),
+      bindings.availability?.records.values.contains(where: { $0.table == podcast.table }) != true
+    else { return [] }
+
+    let columns = ["consumedAt", "note", "saved", "status", "tags"].compactMap { podcast.fields[$0] }
+    return Set(columns.map { "tables:patch:\(podcast.table):\($0)" })
+  }
+
   private func validate(
     reply: CoreSessionReply, credential: StoredCredential, transport: any EnrollmentTransport
   ) async throws -> MediaConnection {
@@ -346,10 +361,12 @@ public struct PendingApproval: Equatable, Sendable {
     let libraryOnlyTables = Set(bindings.items.compactMap { role, binding in
       MediaKind(rawValue: role)?.isLibraryOnly == true ? binding.table : nil
     })
+    let legacyPodcastGrants = Self.legacyPodcastPatchGrants(profile: profile.id, bindings: bindings)
     stage = "grants"
     guard Set(session.scopes).isSubset(of: allowed),
       !session.scopes.contains(where: { scope in
-        libraryOnlyTables.contains(where: { scope.hasPrefix("tables:patch:\($0):") })
+        !legacyPodcastGrants.contains(scope)
+          && libraryOnlyTables.contains(where: { scope.hasPrefix("tables:patch:\($0):") })
       })
     else { throw HubError.forbidden }
     var metadata: [String: [PropertyMetadata]] = [:]

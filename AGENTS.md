@@ -466,8 +466,13 @@ card/detail label; `.youtubeVideo` `imageURL` thumbnails draw 16:9, other
 artwork square. Status mappings must equal the catalog's
 status options exactly. Book and podcast-episode bindings are Library-only,
 require projected table and catalog reads, and do not require a saved role.
-A patch grant on a Library-only table is refused. Library kind changes replan
-its paged queries. Opening a Library-only link leaves consumption untouched.
+Enrollment refuses patches on Library-only tables except for the five
+mapped consumption date, note, saved, status and tags grants on an unaliased
+Podcast table in the existing `media-center`, `media-center-streaming` and
+`media-center-streaming-stills` profiles. Podcast actions remain read-only
+in those clients. Successor profiles require projected reads for both
+Library-only kinds. Library kind changes replan its paged queries. Opening a
+Library-only link leaves consumption untouched.
 The connection-scoped Frequently Watched preset overlays only the Feed source
 filter. Clearing it restores the manual source selection without changing follows
 or offline downloads.

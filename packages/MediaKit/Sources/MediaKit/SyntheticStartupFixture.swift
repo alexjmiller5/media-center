@@ -37,6 +37,10 @@ import Observation
   var replyCount = 0
   var replyError: (any Error)?
   var itemRole = "article"
+  var additionalItems: [String: RecordBinding] = [:]
+  var writableColumns: Set<String> = []
+  private(set) var writeAttempts = 0
+  private var items: [String: RecordBinding] { additionalItems.merging([itemRole: binding]) { _, main in main } }
   var omittedScopes: Set<String> = []
   var binding = RecordBinding(
     table: "items",
@@ -47,9 +51,10 @@ import Observation
   /// Fields of a `youtubeChannel` source binding, served as the hub does: without `statuses`.
   var source: [String: String]?
   var scopes: [String] {
-    (binding.fields.values.flatMap { ["tables:read:items:\($0)", "catalog:read:items:\($0)"] }
-      + (source ?? [:]).values.flatMap { ["tables:read:channels:\($0)", "catalog:read:channels:\($0)"] })
-      .filter { !omittedScopes.contains($0) }.sorted() + extraScopes
+    let reads = items.values.flatMap { binding in
+      binding.fields.values.flatMap { ["tables:read:\(binding.table):\($0)", "catalog:read:\(binding.table):\($0)"] }
+    } + (source ?? [:]).values.flatMap { ["tables:read:channels:\($0)", "catalog:read:channels:\($0)"] }
+    return Set(reads).subtracting(omittedScopes).sorted() + extraScopes
   }
   func sessionReply() throws -> CoreSessionReply {
     .init(
@@ -85,7 +90,7 @@ import Observation
     return try sessionReply()
   }
   func consumerConfig() async throws -> CoreConsumerConfigReply {
-    let bindings = MediaBindings(items: [itemRole: binding], sources: [:])
+    let bindings = MediaBindings(items: items, sources: [:])
     var value = try JSONDecoder().decode(
       [String: CoreJSONValue].self, from: JSONEncoder().encode(bindings))
     if let source {
@@ -104,8 +109,8 @@ import Observation
       table: table,
       properties: columns.map { column in
         .init(
-          column: column, type: ["saved", "follow"].contains(column) ? "bool" : column == "status" ? "select" : column == "offline_file" ? "json" : "text",
-          description: nil, required: false, readOnly: true,
+          column: column, type: ["saved", "follow"].contains(column) ? "bool" : column == "status" ? "select" : column == "offline_file" ? "json" : column == "tags" ? "multi_select" : "text",
+          description: nil, required: false, readOnly: !writableColumns.contains(column),
           options: column == "status" ? [.init(v: "Unseen"), .init(v: "Done")] : nil)
       })
   }
@@ -115,7 +120,10 @@ import Observation
     if delayQuery { return try await withCheckedThrowingContinuation { pendingQuery = $0; onQueryHeld?() } }
     return .init(rows: rows, nextCursor: nextCursor)
   }
-  func patch(_ edit: ConditionalEdit) async throws -> PatchReceipt { throw HubError.forbidden }
+  func patch(_ edit: ConditionalEdit) async throws -> PatchReceipt {
+    writeAttempts += 1
+    throw HubError.forbidden
+  }
   func submitCapture(_ request: CaptureRequest) async throws -> CaptureReceipt {
     throw HubError.forbidden
   }
