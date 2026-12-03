@@ -56,6 +56,14 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertLess(names.index("Verify exported build identity"), names.index("Encrypt IPA"))
 
+    def test_completed_ui_cancellation_handles_darwin_stale_group(self):
+        from unittest.mock import patch
+
+        # Darwin may return EPERM for the process group after its leader was reaped.
+        # Exercise the real shell cancellation and child-reaping assertions under it.
+        with patch("os.killpg", side_effect=PermissionError("stale process group")):
+            self.test_native_ui_failure_preserves_logs_and_leaves_cleanup_time()
+
     def test_native_ui_failure_preserves_logs_and_leaves_cleanup_time(self):
         import json
         import os
@@ -142,10 +150,11 @@ class WorkflowTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(child, 0)
             finally:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                 process.wait()
 
 
