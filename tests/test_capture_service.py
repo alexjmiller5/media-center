@@ -240,3 +240,28 @@ def test_saved_history_import_preserves_legacy_receipt_and_rejects_conflicts_wit
             ],
         )
     assert store == {key: job}
+
+
+def test_gateway_http_adapter_matches_soma_error_and_receipt_contract():
+    import json
+
+    from core.capture_service import gateway_http_response
+
+    store, service, caller = fixture()
+    credentials = "Bearer fixture-secret"
+    base = {"subject": caller["subject"], "allowed_fields": caller["allowed_fields"]}
+
+    def send(body, token=credentials):
+        return gateway_http_response(service, token, json.dumps(body).encode())
+
+    read = {**base, "action": "get", "request_id": RID}
+    assert send(read)[0] == 404
+    assert send(read, "Bearer incorrect")[0] == 401
+    assert send({**read, "workspace": "invalid"})[0] == 400
+    assert gateway_http_response(service, credentials, b"x" * 65537)[0] == 400
+    assert not store
+    submit = {**base, "action": "submit", "request": REQUEST}
+    assert send(submit) == (200, {"request_id": RID, "state": "received"})
+    assert send({**submit, "request": {**REQUEST, "intent": "record_consumption"}})[0] == 409
+    assert send(read) == (200, {"request_id": RID, "state": "received"})
+    assert len(store) == 1

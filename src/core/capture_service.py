@@ -306,3 +306,20 @@ def restore_saved_receipts(store, records):
     for key, job in pending.items():
         store[key] = job
     return {"imported": len(pending), "existing": existing}
+
+
+def gateway_http_response(service, authorization, raw_body):
+    """Return the status and receipt expected by the existing Soma adapter."""
+    if not isinstance(raw_body, bytes) or len(raw_body) > 65536:
+        return 400, {"error": "invalid capture"}
+    try:
+        envelope = json.loads(raw_body.decode("utf-8"))
+        return 200, gateway_request(service, authorization, envelope)
+    except Unauthorized:
+        return 401, {"error": "unauthorized"}
+    except NotFound:
+        return 404, {"error": "capture not found"}
+    except Conflict:
+        return 409, {"error": "request conflict"}
+    except ValueError:
+        return 400, {"error": "invalid capture"}
