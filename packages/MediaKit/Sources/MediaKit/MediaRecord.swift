@@ -46,6 +46,34 @@ public struct MediaRecord: Codable, Equatable, Sendable {
     revision = try reader.revision()
     self.row = row
   }
+
+  public func youtubeTrailerSearchURL(binding: RecordBinding) -> URL? {
+    guard item.identity.kind == .movie, !item.isDeleted,
+      let storedTitle = try? RecordReader(row: row, binding: binding).text("title")
+    else { return nil }
+    let title = storedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty else { return nil }
+
+    let year: Int?
+    switch item.release {
+    case .day(let value, _, _): year = value
+    case .instant(let date):
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = .gmt
+      year = calendar.component(.year, from: date)
+    case nil: year = nil
+    }
+    let query = [title, year.map(String.init), "official trailer"].compactMap { $0 }.joined(separator: " ")
+    // Encode literal plus signs so form-style query decoding preserves the title.
+    let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    guard let value = query.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+    var url = URLComponents()
+    url.scheme = "https"
+    url.host = "www.youtube.com"
+    url.path = "/results"
+    url.percentEncodedQueryItems = [.init(name: "search_query", value: value)]
+    return url.url
+  }
 }
 
 struct RecordReader {

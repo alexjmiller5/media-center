@@ -336,6 +336,42 @@ import Testing
     #expect(service.tables["videos"]?.first?["completed"] == .null)
     #expect(service.tables["videos"]?.first?["kept"] == .bool(false))
   }
+  @Test func resolvingTrailerLinkKeepsAnEditableMovieOutOfConsumptionReview() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = EnrollmentFixture()
+    fixture.itemRole = "movie"
+    fixture.binding.fields["consumedAt"] = "watched"
+    fixture.writableColumns = ["status", "saved", "watched"]
+    fixture.extraScopes = ["tables:patch:items:status", "tables:patch:items:saved", "tables:patch:items:watched"]
+    let original: CoreRow = [
+      "id": .string("42"), "title": .string("Example Film"), "status": .string("Unseen"),
+      "saved": .bool(true), "watched": .string("2025-06-01"),
+      "updated_at": .string("2025-06-01T00:00:00.000Z"), "hub_at": .null, "deleted_at": .null,
+    ]
+    fixture.rows = [original]
+    let enrollment = try EnrollmentSession(store: MemoryCredentialStore(), factory: { _, token in
+      fixture.token = token
+      return fixture
+    })
+    _ = try enrollment.begin(endpoint: #require(URL(string: "https://example.test")), name: "Fixture")
+    await enrollment.poll()
+    let connection = try #require(enrollment.connection)
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: connection.identity, service: fixture)
+    let library = MediaLibrary(connection: connection, workspace: workspace)
+    let id = MediaIdentity(kind: .movie, id: "42")
+    await library.loadDetail(id)
+    #expect(library.canEdit(id, role: "status"))
+    let record = try #require(library.records[id])
+    let binding = try #require(connection.bindings.items[id.kind.rawValue])
+    #expect(record.youtubeTrailerSearchURL(binding: binding)?.absoluteString == "https://www.youtube.com/results?search_query=Example%20Film%20official%20trailer")
+    #expect(library.review == nil)
+    #expect(library.records[id]?.row == original)
+    #expect(workspace.drafts.isEmpty)
+    #expect(fixture.writeAttempts == 0)
+  }
+
   @Test func consumptionStatusAndDateShareOneConditionalPatch() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

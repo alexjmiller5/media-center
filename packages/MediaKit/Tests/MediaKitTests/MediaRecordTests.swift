@@ -95,3 +95,41 @@ private var recordRow: CoreRow {
     #expect(MediaIdentity(kind: .movie, id: id).tmdbMovieURL == nil)
   }
 }
+
+
+@Test func trailerSearchEncodesATitleAndYearAsOneYouTubeParameter() throws {
+  var binding = recordBinding()
+  binding.fields.removeValue(forKey: "sourceID")
+  var row = recordRow
+  row["heading"] = .string("  Café 東京 & C++ / #1? = 100%  ")
+  let movie = try MediaRecord(kind: .movie, row: row, binding: binding)
+  let url = try #require(movie.youtubeTrailerSearchURL(binding: binding))
+  #expect(url.absoluteString == "https://www.youtube.com/results?search_query=Caf%C3%A9%20%E6%9D%B1%E4%BA%AC%20%26%20C%2B%2B%20%2F%20%231%3F%20%3D%20100%25%202026%20official%20trailer")
+  let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+  #expect(components.queryItems == [URLQueryItem(name: "search_query", value: "Café 東京 & C++ / #1? = 100% 2026 official trailer")])
+}
+
+@Test func trailerSearchUsesUsableMovieTitlesWithOrWithoutAReleaseYear() throws {
+  var binding = recordBinding()
+  binding.fields.removeValue(forKey: "sourceID")
+  var row = recordRow
+  row["heading"] = .string("Untitled")
+  row["published"] = .null
+  let movie = try MediaRecord(kind: .movie, row: row, binding: binding)
+  #expect(movie.youtubeTrailerSearchURL(binding: binding)?.absoluteString == "https://www.youtube.com/results?search_query=Untitled%20official%20trailer")
+  row["published"] = .string("2024-01-01T00:00:00+01:00")
+  let timed = try MediaRecord(kind: .movie, row: row, binding: binding)
+  #expect(timed.youtubeTrailerSearchURL(binding: binding)?.absoluteString == "https://www.youtube.com/results?search_query=Untitled%202023%20official%20trailer")
+  for title: CoreJSONValue in [.null, .string(""), .string(" \t\n ")] {
+    row["heading"] = title
+    let unnamed = try MediaRecord(kind: .movie, row: row, binding: binding)
+    #expect(unnamed.youtubeTrailerSearchURL(binding: binding) == nil)
+  }
+  row["heading"] = .string("TV series")
+  let show = try MediaRecord(kind: .tvShow, row: row, binding: binding)
+  #expect(show.youtubeTrailerSearchURL(binding: binding) == nil)
+
+  row["deleted_at"] = .string("2026-01-01T00:00:00.000Z")
+  let deleted = try MediaRecord(kind: .movie, row: row, binding: binding)
+  #expect(deleted.youtubeTrailerSearchURL(binding: binding) == nil)
+}

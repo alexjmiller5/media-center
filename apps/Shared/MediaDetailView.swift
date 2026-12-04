@@ -24,7 +24,8 @@ struct MediaDetailView: View {
           if !textSize.isAccessibilitySize { Spacer() }
           Button("Done") { dismiss() }
         }
-        if let item = library.records[identity]?.item {
+        if let record = library.records[identity] {
+          let item = record.item
           Text(item.status).foregroundStyle(.secondary).accessibilityIdentifier("media.status")
           if let label = item.seriesLabel {
             Text(label.text).font(label.isQuiet ? .body : .body.weight(.semibold)).foregroundStyle(label.isQuiet ? Color.secondary : Color.accentColor).accessibilityIdentifier("media.seriesStatus")
@@ -45,7 +46,7 @@ struct MediaDetailView: View {
                 #endif
               }.buttonStyle(.borderedProminent).accessibilityIdentifier("media.open")
             }
-            if let store = model.offlineVideos, let record = library.records[identity],
+            if let store = model.offlineVideos,
               let binding = library.connection.bindings.items[identity.kind.rawValue],
               let parts = record.offlineParts(binding: binding)
             {
@@ -55,6 +56,12 @@ struct MediaDetailView: View {
               Button(item.saved ? "Unsave" : "Save") { Task { changing = true; await library.edit(identity, role: "saved", value: .bool(!item.saved)); changing = false } }
                 .buttonStyle(.bordered).accessibilityIdentifier("media.save").disabled(changing)
             }
+          }
+          if let binding = library.connection.bindings.items[identity.kind.rawValue],
+            let trailerURL = record.youtubeTrailerSearchURL(binding: binding)
+          {
+            Link("Find trailer on YouTube", destination: trailerURL)
+              .accessibilityIdentifier("media.find-trailer")
           }
           if ["note", "tags", "consumedAt"].contains(where: { library.canEdit(identity, role: $0) }) {
             Button("Edit fields") { showFields = true }.buttonStyle(.bordered).accessibilityIdentifier("media.fields")
