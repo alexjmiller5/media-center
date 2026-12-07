@@ -7,6 +7,7 @@ import Observation
   var enrollment: EnrollmentSession?
   var error: String?
   var endpoint = ""
+  var enrollmentProfile = ""
   var starting = false
   var hasStarted = false
   private var connectionGeneration = 0
@@ -152,8 +153,10 @@ import Observation
   }
   func begin() -> URL? {
     guard let enrollment, let url = URL(string: endpoint) else { error = "Enter your Soma HTTPS address."; return nil }
-    do { error = nil; return try enrollment.begin(endpoint: url, name: "Media Center", profile: "media-center-streaming").url }
-    catch { self.error = "Could not begin secure enrollment. Check the HTTPS address."; return nil }
+    let requestedProfile = enrollmentProfile.trimmingCharacters(in: .whitespacesAndNewlines)
+    let profile = requestedProfile.isEmpty ? "media-center-streaming" : requestedProfile
+    do { error = nil; return try enrollment.begin(endpoint: url, name: "Media Center", profile: profile).url }
+    catch { self.error = "Could not begin secure enrollment. Check the HTTPS address and optional profile."; return nil }
   }
   func poll() async {
     guard let enrollment else { return }

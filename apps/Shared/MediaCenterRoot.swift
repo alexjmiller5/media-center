@@ -22,6 +22,8 @@ struct MediaCenterRoot: View {
             Button("Open approval") { openURL(approval.url) }
             Button("Cancel") { Task { await model.disconnect() } }
           } else {
+            TextField("Soma enrollment profile (optional)", text: $model.enrollmentProfile)
+              .textFieldStyle(.roundedBorder).autocorrectionDisabled().accessibilityIdentifier("enroll.profile")
             Button("Connect") { if let url = model.begin() { openURL(url) } }.buttonStyle(.borderedProminent).disabled(model.starting)
           }
           if let error = model.error { Text(error).foregroundStyle(.errorText) }

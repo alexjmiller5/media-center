@@ -4,6 +4,34 @@ import Observation
 @testable import MediaKit
 
 @Suite @MainActor struct MediaStartupTests {
+  @Test(arguments: [
+    ("", "media-center-streaming"),
+    (" \t\n ", "media-center-streaming"),
+    ("  example-library-reader  ", "example-library-reader"),
+  ])
+  func connectRequestsTheDefaultOrExplicitSomaProfile(input: String, expected: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MemoryCredentialStore()
+    let fixture = EnrollmentFixture()
+    fixture.profile = expected
+    let session = try EnrollmentSession(store: store, factory: { _, token in fixture.token = token; return fixture })
+    let model = MediaCenterModel(enrollment: session, storageRoot: root)
+    model.endpoint = "https://example.test"
+    model.enrollmentProfile = input
+    let approval = try #require(model.begin())
+    let params = try #require(URLComponents(url: approval, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(params.filter { $0.name == "profile" }.map(\.value) == [expected])
+    #expect(store.records.values.first?.profile == expected)
+    await session.poll()
+    #expect(session.state == .connected)
+    #expect(session.connection?.identity.profile == expected)
+    let stored = try #require(store.records.values.first)
+    let relaunched = try EnrollmentSession(store: store, factory: { _, _ in fixture })
+    try await relaunched.restore(stored)
+    #expect(relaunched.connection?.identity == session.connection?.identity)
+  }
+
   private func waitForValidation(_ fixture: SyntheticStartupFixture) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !fixture.waiting && ContinuousClock.now < deadline {

@@ -12,7 +12,8 @@ The apps require iOS 17+ or macOS 14+. They use the supported Soma API;
 Iris is another client of that service, not their backend.
 
 Enter your Soma HTTPS address, open browser approval, and verify the
-device code. Each device enrolls its own scoped credential in Keychain.
+device code. Leave the enrollment profile blank to use `media-center-streaming`,
+or enter the profile ID supplied by your Soma operator. Each device enrolls its own scoped credential in Keychain.
 The service operator configures the `media-center` enrollment profile,
 runtime media field/status bindings, catalog metadata and capture adapter.
 An unavailable or changed profile requires validated enrollment; clients
