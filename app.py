@@ -25,12 +25,12 @@ state = modal.Volume.from_name(f"{APP_NAME}-state", create_if_missing=True)
 STATE_FILE = Path("/state/hub-cache.json.gz")
 
 
-def _run() -> dict:
+def _run(*, scheduled: bool) -> dict:
     import httpx
 
     from core.config import Settings
     from core.hub import CachedHub, HubClient, load_state, save_state
-    from core.pipeline import run_daily
+    from core.pipeline import incomplete_stages, run_daily
     from core.availability_sync import refresh as refresh_availability
 
     def save(cache: dict) -> None:
@@ -46,9 +46,11 @@ def _run() -> dict:
         timeout=30, follow_redirects=True, headers={"User-Agent": "media-center/0.2"}
     ) as http:
         result = run_daily(hub, http, settings, save)
+        availability_expected = False
         try:
             config = client.availability_config()
-            if config and config.get("availability"):
+            availability_expected = bool(config and config.get("availability"))
+            if availability_expected:
                 result["availability"] = refresh_availability(
                     client, http, settings.tmdb_api_key, config, availability_state
                 )
@@ -56,7 +58,35 @@ def _run() -> dict:
             result["availability"] = {"failed": 1, "error": type(error).__name__}
         finally:
             save(hub.state)
-        return result
+
+    if scheduled and (url := settings.poller_healthcheck_url.get_secret_value()):
+        incomplete = incomplete_stages(result, availability_expected=availability_expected)
+        if incomplete:
+            print(f"Poller heartbeat withheld for {', '.join(incomplete)}")
+        else:
+            _ping_poller(url)
+    return result
+
+
+def _ping_poller(url: str) -> None:
+    from contextlib import closing
+    from http.client import HTTPException, HTTPSConnection
+    from urllib.parse import urlsplit
+
+    try:
+        check = urlsplit(url)
+        if check.scheme != "https" or not check.hostname:
+            raise ValueError("poller healthcheck requires an HTTPS URL")
+        target = check.path or "/"
+        if check.query:
+            target += "?" + check.query
+        # The check URL is a credential. This transport does not log it or follow redirects.
+        with closing(HTTPSConnection(check.hostname, check.port, timeout=5)) as connection:
+            connection.request("POST", target)
+            if not 200 <= connection.getresponse().status < 300:
+                raise HTTPException("poller healthcheck rejected the heartbeat")
+    except (OSError, HTTPException, ValueError):
+        print("Poller Healthchecks.io heartbeat failed")
 
 
 # Cron slot 3 of the Starter plan's 5 (birthday-reminders, notion-automations
@@ -69,14 +99,14 @@ def _run() -> dict:
     schedule=modal.Cron("30 9 * * *"),
     timeout=21600,
 )
-def daily() -> dict:
-    return _run()
+def daily(manual: bool = False) -> dict:
+    return _run(scheduled=not manual)
 
 
 @app.local_entrypoint()
 def main() -> None:
     """One run on Modal, on demand: `uv run modal run app.py`."""
-    print(daily.remote())
+    print(daily.remote(manual=True))
 
 
 # Capture receipt state has its own volume and one writer, separate from poller state.

@@ -184,6 +184,7 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
             "countries": [
                 {"id": "US", "label": "Country", "requested": "2026-12-01T00:00:00.000Z"},
                 {"id": "CA", "label": "Other", "requested": None},
+                {"id": "GB", "label": "Withdrawn", "requested": "2026-12-01T00:00:00.000Z"},
             ],
             "films": [{"id": "123", "queued": 1}, {"id": "456", "queued": 0}],
             "series": [],
@@ -236,6 +237,7 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
         hub, http, "dummy", config, cache, stamp="2026-12-02T12:00:00.000Z"
     )
     assert out["ready"] == 1 and out["failed"] == 0
+    assert out["unsupported_regions"] == 1
     assert len(state.tables["snapshots"]) == 1
     assert state.tables["snapshots"][0]["country"] == "US"
     assert state.tables["countries"][0]["requested"] == "2026-12-01T00:00:00.000Z"

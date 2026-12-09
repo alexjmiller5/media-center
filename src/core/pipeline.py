@@ -285,3 +285,21 @@ def run_daily(hub: CachedHub, http: httpx.Client, settings, save=None) -> dict:
     out["reads"] = hub.reads
     log.info("hub_reads", **hub.reads)
     return out
+
+
+def incomplete_stages(result: dict, *, availability_expected: bool) -> list[str]:
+    """Every expected stage must report completion and no unhandled outcomes."""
+    checks = {
+        "boundaries": ("failed",),
+        "tv": ("failed", "rejected"),
+        "youtube": ("failed", "rejected"),
+        "feeds": ("failed", "rejected"),
+    }
+    if availability_expected or "availability" in result:
+        checks["availability"] = ("failed", "unsupported_regions")
+    return [
+        stage
+        for stage, counters in checks.items()
+        if not isinstance(summary := result.get(stage), dict)
+        or any(summary.get(counter) != 0 for counter in counters)
+    ]

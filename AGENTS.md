@@ -106,12 +106,13 @@ There is no analytics SDK or mobile notification permission.
 | `SOMA_HUB_TOKEN` | The poller's own Soma token. The base profile is documented in `docs/poller-profile.json`; availability deployments use an operator-configured successor with runtime bindings. Base grants include: column reads of exactly the cached columns, `feed_since` patches on `tv_shows`/`feeds`, whole-table writes of the three item tables and `youtube_channels`, and `provenance:create` for the item tables. It cannot read `provenance` |
 | `TMDB_API_KEY` | TMDB v3 API key (show/season lookups) - account-level key, shared with the derivations project since TMDB issues only one v3 key per account |
 | `YOUTUBE_API_KEY` | YouTube Data API v3 key (uploads playlist, video details) |
+| `POLLER_HEALTHCHECK_URL` | Optional per-check secret for the Media Center project's 09:30 UTC poller. Store it in Media Center ENV. |
 
 ## Module map
 
 | Module | Purpose |
 |---|---|
-| `core/config.py` | `Settings` - the four env vars above |
+| `core/config.py` | `Settings` - the env vars above |
 | `core/hub.py` | `CachedHub` (every read from the poller's cached copy, kept current with `table_pull`; known edge IDs; write passthrough that marks the table for re-read), `HubClient` (`post`/`insert`/`push`/revision-checked `patch`), `load_state`/`save_state` (gzip JSON in the Volume), `imported_from` (canonical edge ID), `legacy_edge_id`, `now_iso` |
 | `core/table_pull.py` | Soma's incremental table-pull helper, vendored verbatim - update by re-copying from the soma repo, never edit |
 | `core/tmdb.py` | TMDB show/season lookups -> `tv_episodes` rows |
@@ -246,7 +247,14 @@ There is no analytics SDK or mobile notification permission.
   of its articles are written; repeated cursors fail rather than loop.
 - Feed logs use hashed source IDs, error classes/HTTP statuses and counts;
   remote messages, content and rejection payloads are never logged.
-- It never sends notifications.
+- The cron sends a success heartbeat after committing its final Volume state
+  and completing the expected ingestion stages. Missing summaries, failed
+  operations, rejected writes, and requested streaming countries no longer
+  in the provider's catalog withhold it. A completed poll with no new items,
+  a same-day streaming observation, or an explicit Region Missing observation
+  can still be healthy. Availability participates only when selected by runtime
+  bindings. `just run poller` leaves the check alone. The poller sends no
+  notifications to app users.
 - Podcasts have no polling or
   subscriptions here. Source identities and feed choices remain data;
   blog feeds, changelogs and technical release feeds are not interchangeable.

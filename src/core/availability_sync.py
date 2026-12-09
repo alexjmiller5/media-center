@@ -349,12 +349,19 @@ def refresh(hub, http, key, config, state, *, stamp=None):
     state["pull"] = pulled["state"]
     rb = bindings["regions"]
     rf = rb["fields"]
-    regions = [
+    requested = [
         r["id"]
         for r in state["rows"][rb["table"]].values()
-        if r["id"] in supported and r.get(rf["requestedAt"]) and not r.get(rf["deletedAt"])
+        if r.get(rf["requestedAt"]) and not r.get(rf["deletedAt"])
     ]
-    out = {"ready": 0, "region_missing": 0, "failed": 0, "skipped": 0}
+    regions = [code for code in requested if code in supported]
+    out = {
+        "ready": 0,
+        "region_missing": 0,
+        "failed": 0,
+        "skipped": 0,
+        "unsupported_regions": len(requested) - len(regions),
+    }
     sb = bindings["snapshots"]
     sf = sb["fields"]
     for role, b in items.items():

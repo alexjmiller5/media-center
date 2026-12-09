@@ -6,3 +6,4 @@ SOMA_HUB_URL=op://Media Center/Media Center ENV/SOMA_HUB_URL
 SOMA_HUB_TOKEN=op://Media Center/Media Center ENV/SOMA_HUB_TOKEN
 TMDB_API_KEY=op://Media Center/Media Center ENV/TMDB_API_KEY
 YOUTUBE_API_KEY=op://Media Center/Media Center ENV/YOUTUBE_API_KEY
+POLLER_HEALTHCHECK_URL=op://Media Center/Media Center ENV/POLLER_HEALTHCHECK_URL
