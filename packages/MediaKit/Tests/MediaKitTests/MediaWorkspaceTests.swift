@@ -153,6 +153,83 @@ import Testing
     #expect(try await DraftStore(directory: root).load(connection: fixture()) == [draft])
   }
 
+  @Test func arrivalsPreserveTheOriginalCursorOfABoundedPage() async throws {
+    let root = try root()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = EnrollmentFixture()
+    let cache = MediaCache(directory: root.appendingPathComponent("cache"))
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root), cache: cache)
+    try await workspace.connect(identity: self.fixture(), service: fixture)
+    let query = RowQuery(table: "items", columns: ["id", "hub_at", "deleted_at", "rank"],
+      order: [.init(column: "rank", direction: "desc")], limit: 2)
+    let first = "2026-01-01T00:00:01.000Z"
+    let second = "2026-01-01T00:00:02.000Z"
+    func row(_ id: String, _ rank: Int, _ arrival: String) -> CoreRow {
+      ["id": .string(id), "rank": .number(Double(rank)), "hub_at": .string(arrival), "deleted_at": .null]
+    }
+    let top = row("one", 5, first)
+    let boundary = row("two", 2, first)
+    fixture.rows = [top, boundary]
+    fixture.nextCursor = "server-cursor"
+    fixture.marks = ["items": .init(value: first, count: 2)]
+    await workspace.beginRefresh(tables: ["items"])
+    await workspace.load(query, key: "feed", useArrivals: true)
+
+    let new = row("new", 5, second)
+    let later = row("later", 1, second)
+    fixture.marks = ["items": .init(value: second, count: 2)]
+    fixture.arrivalPage = .init(rows: [top, boundary, new, later], nextCursor: nil)
+    await workspace.beginRefresh(tables: ["items"])
+    await workspace.load(query, key: "feed", useArrivals: true)
+
+    #expect(fixture.queries == [query])
+    #expect(workspace.rows["feed"]?.rows == [new, top, boundary])
+    #expect(workspace.rows["feed"]?.nextCursor == "server-cursor")
+  }
+
+  @Test func refreshedFeedOnlyQueriesTheNewlyReleasedTimeWindow() async throws {
+    let root = try root()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = EnrollmentFixture()
+    let cache = MediaCache(directory: root.appendingPathComponent("cache"))
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root), cache: cache)
+    try await workspace.connect(identity: self.fixture(), service: fixture)
+    let first = "2026-01-01T00:00:01.000Z"
+    let second = "2026-01-01T00:00:02.000Z"
+    let mark = "2026-01-01T00:00:00.000Z"
+    let columns = ["id", "hub_at", "deleted_at", "published"]
+    func query(by date: String) -> RowQuery {
+      .init(table: "items", columns: columns, filter: FeedQueryPlan.all([
+        FeedQueryPlan.predicate("deleted_at", "is_null", .bool(true)),
+        FeedQueryPlan.any([FeedQueryPlan.predicate("published", "lte", .string(date))]),
+      ]), limit: 50)
+    }
+    func row(_ id: String, _ date: String) -> CoreRow {
+      ["id": .string(id), "hub_at": .string(mark), "published": .string(date), "deleted_at": .null]
+    }
+    fixture.marks = ["items": .init(value: mark, count: 2)]
+    let old = row("old", first)
+    let released = row("released", second)
+    fixture.rows = [old]
+    await workspace.beginRefresh(tables: ["items"])
+    await workspace.load(query(by: first), key: "feed", cacheKey: "timed-feed", useArrivals: true, releaseColumn: "published")
+    fixture.rows = [old, released] // inclusive at the old release threshold
+    await workspace.beginRefresh(tables: ["items"])
+    await workspace.load(query(by: second), key: "feed", cacheKey: "timed-feed", useArrivals: true, releaseColumn: "published")
+
+    #expect(fixture.queries.count == 2)
+    #expect(fixture.queries.last?.filter != query(by: second).filter)
+    #expect(fixture.queries.last?.filter == FeedQueryPlan.all([
+      FeedQueryPlan.predicate("deleted_at", "is_null", .bool(true)),
+      FeedQueryPlan.any([FeedQueryPlan.all([
+        FeedQueryPlan.predicate("published", "gte", .string(first)),
+        FeedQueryPlan.predicate("published", "lte", .string(second)),
+      ])]),
+    ]))
+    #expect(fixture.arrivalRequests.isEmpty)
+    #expect(workspace.rows["feed"]?.rows == [old, released])
+  }
+
   @Test func lateReadAfterAccountSwitchCannotReplaceVisibleRows() async throws {
     let root = try root()
     defer { try? FileManager.default.removeItem(at: root) }

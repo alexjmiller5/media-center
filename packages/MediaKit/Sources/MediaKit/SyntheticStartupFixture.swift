@@ -22,6 +22,14 @@ import Observation
   var marks: [String: TableMark]?
   var markRequests = 0
   func tableMarks(_ tables: [String]) async throws -> [String: TableMark]? { markRequests += 1; if let markError { throw markError }; return marks }
+  var arrivalPage: RowPage?
+  var arrivalError: HubError?
+  var arrivalRequests: [(table: String, columns: [String], since: String)] = []
+  func arrivals(table: String, columns: [String], since: String) async throws -> RowPage? {
+    arrivalRequests.append((table, columns, since))
+    if let arrivalError { throw arrivalError }
+    return arrivalPage
+  }
   var rows: [CoreRow] = []
   var queries: [RowQuery] = []
   var onSessionHeld: (() -> Void)?
@@ -137,21 +145,24 @@ import Observation
   private let transport = EnrollmentFixture()
   private let directory: URL
   private var prepared = false
+  private let baseline = "2026-01-01T00:00:00.000Z"
+  private let added = "2026-01-01T00:00:01.000Z"
   public struct Event: Codable, Sendable {
     public let name: String
     public let uptime: Double
     public let visible: Int?
     public let queries: Int
+    public let arrivals: Int
   }
   public private(set) var events: [Event] = []
   public private(set) var receiptError: String?
   public var receiptURL: URL { directory.appendingPathComponent("StartupReceipt.json") }
   public var canHoldRefresh: Bool { !events.contains(where: { $0.name == "refresh-requested" }) }
   public var waitingForRefresh: Bool { transport.pendingQuery != nil }
-  public var readiness: String { (events.last?.name ?? "initializing") + " queries=\(queries.count)" }
+  public var readiness: String { (events.last?.name ?? "initializing") + " queries=\(queries.count) arrivals=\(arrivalCount)" }
   /// View-mounted receipts are not GPU first-paint timestamps; all events use system uptime.
   public func record(_ name: String, visible: Int? = nil) {
-    events = Array((events + [Event(name: name, uptime: ProcessInfo.processInfo.systemUptime, visible: visible, queries: queries.count)]).suffix(32))
+    events = Array((events + [Event(name: name, uptime: ProcessInfo.processInfo.systemUptime, visible: visible, queries: queries.count, arrivals: arrivalCount)]).suffix(32))
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       try JSONEncoder().encode(events).write(to: receiptURL, options: .atomic)
@@ -164,7 +175,8 @@ import Observation
     transport.delayQuery = true
     transport.onQueryHeld = { [weak self, weak library] in self?.record("refresh-held", visible: library?.visible.count) }
     defer { transport.onQueryHeld = nil }
-    transport.marks = ["items": .init(value: "2026-01-01T00:00:00.000Z", count: transport.rows.count)]
+    transport.arrivalPage = nil // Deliberately exercise the held bounded fallback.
+    transport.marks = ["items": .init(value: added, count: 2)]
     record("refresh-requested", visible: library.visible.count)
     await library.refresh()
     record("refresh-completed", visible: library.visible.count)
@@ -184,9 +196,10 @@ import Observation
     enrollment = try EnrollmentSession(store: store, factory: { _, token in transport.token = token; return transport })
     transport.onSessionHeld = { [weak self] in self?.record("validation-requested") }
   }
-  private func row(_ id: String, _ title: String) -> CoreRow {
+  public var arrivalCount: Int { transport.arrivalRequests.count }
+  private func row(_ id: String, _ title: String, arrival: String? = nil) -> CoreRow {
     ["id": .string(id), "title": .string(title), "status": .string("Unseen"), "saved": .bool(true),
-     "updated_at": .string("2026-01-01T00:00:00.000Z"), "hub_at": .null, "deleted_at": .null]
+     "updated_at": .string(baseline), "hub_at": arrival.map(CoreJSONValue.string) ?? .null, "deleted_at": .null]
   }
   public func prepare() async throws {
     guard !prepared else { return }
@@ -196,7 +209,8 @@ import Observation
     await seed.poll()
     guard let connection = seed.connection else { throw HubError.invalidReply }
     try await ConnectionSnapshotStore(directory: directory.appendingPathComponent("Connections")).save(connection)
-    transport.rows = [row("cached-article", "Cached reading")]
+    transport.rows = [row("cached-article", "Cached reading", arrival: baseline)]
+    transport.marks = ["items": .init(value: baseline, count: 1)]
     let workspace = MediaWorkspace(drafts: DraftStore(directory: directory.appendingPathComponent("Drafts")),
       cache: MediaCache(directory: directory.appendingPathComponent("Cache")))
     try await workspace.connect(identity: connection.identity, service: transport)
@@ -205,13 +219,13 @@ import Observation
     transport.queries = []
     transport.delay = true
     prepared = true
-    transport.marks = ["items": .init(value: "2026-01-01T00:00:00.000Z", count: 1)]
     record("cache-seeded")
   }
   public func accept() throws {
     guard let pending = transport.pendingReply else { return }
-    transport.rows.append(row("new-article", "New reading"))
-    transport.marks = ["items": .init(value: "2026-01-01T00:00:00.000Z", count: 2)]
+    transport.rows.append(row("new-article", "New reading", arrival: added))
+    transport.marks = ["items": .init(value: added, count: 1)]
+    transport.arrivalPage = .init(rows: transport.rows, nextCursor: nil)
     record("validation-accepted")
     transport.delay = false; transport.pendingReply = nil
     pending.resume(returning: try transport.sessionReply())

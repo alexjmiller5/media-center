@@ -139,6 +139,23 @@ import XCTest
     XCTAssertTrue(ui.buttons["media.add"].waitForExistence(timeout: 10))
   }
   #endif
+  func testStartupShowsCachedFeedThenPullsOnlyArrivals() {
+    app.terminate()
+    app.launchArguments = ["--synthetic-startup", "--test-id", UUID().uuidString]
+    app.launch()
+    let allow = ui.buttons["startup.fixture.allow"]
+    let cached = media("item.article.cached-article")
+    let new = media("item.article.new-article")
+    XCTAssertTrue(allow.waitForExistence(timeout: 10))
+    XCTAssertTrue(cached.waitForExistence(timeout: 10))
+    XCTAssertFalse(new.exists)
+
+    allow.tap()
+    XCTAssertTrue(new.waitForExistence(timeout: 10))
+    XCTAssertTrue(cached.exists)
+    XCTAssertTrue(text("startup.fixture.readiness").contains("queries=0 arrivals=1"))
+  }
+
   #if os(iOS)
   func testStartupFixtureControlsDoNotOverlapTheTabBar() {
     app.terminate()

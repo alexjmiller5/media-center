@@ -3,19 +3,21 @@ import Observation
 
 @MainActor public protocol MediaService: AnyObject {
   func tableMarks(_ tables: [String]) async throws -> [String: TableMark]?
+  func arrivals(table: String, columns: [String], since: String) async throws -> RowPage?
   func query(_ request: RowQuery) async throws -> RowPage
   func patch(_ edit: ConditionalEdit) async throws -> PatchReceipt
   func submitCapture(_ request: CaptureRequest) async throws -> CaptureReceipt
   func captureReceipt(id: String) async throws -> CaptureReceipt
   func close()
 }
-public struct TableMark: Equatable, Sendable {
+public struct TableMark: Codable, Equatable, Sendable {
   public let value: String
   public let count: Int
   public init(value: String, count: Int) { self.value = value; self.count = count }
 }
 extension MediaService {
   public func tableMarks(_ tables: [String]) async throws -> [String: TableMark]? { nil }
+  public func arrivals(table: String, columns: [String], since: String) async throws -> RowPage? { nil }
 }
 extension HubClient: MediaService {}
 
@@ -46,6 +48,7 @@ public enum EditState: Equatable, Sendable {
     let at: Date
   }
   @ObservationIgnored private var readStamps: [String: ReadStamp] = [:]
+  @ObservationIgnored private var lastMutation: Date?
   @ObservationIgnored private var marks: [String: TableMark] = [:]
   @ObservationIgnored private var readRound = 0
   @ObservationIgnored private var readTickets: [String: UUID] = [:]
@@ -78,6 +81,7 @@ public enum EditState: Equatable, Sendable {
     marks = [:]; readStamps = [:]; readTickets = [:]; readRound += 1
     service?.close()
     service = nil
+    lastMutation = nil
     connection = nil
     isOnline = false
     rows = [:]
@@ -89,7 +93,7 @@ public enum EditState: Equatable, Sendable {
     sendingCaptures = []
     error = nil
   }
-  /// Marks invalidate bounded complete query slices; they never imply a replica or a row delta.
+  /// A single mark round covers the scoped reads for this refresh.
   public func beginRefresh(tables: [String]) async {
     readRound += 1; marks = [:]
     guard let service, !tables.isEmpty else { return }
@@ -107,7 +111,10 @@ public enum EditState: Equatable, Sendable {
   /// Snapshot browsing has no validated service; reconnecting requires session revalidation.
   public var isBrowsingSnapshot: Bool { connection != nil && service == nil }
   /// `cacheKey` must identify the page independently of time-dependent filter values.
-  public func load(_ query: RowQuery, key: String, cacheKey stable: String? = nil) async {
+  public func load(
+    _ query: RowQuery, key: String, cacheKey stable: String? = nil,
+    useArrivals: Bool = false, releaseColumn: String? = nil
+  ) async {
     guard let connection else { return }
     let current = generation, round = readRound
     let ticket = UUID()
@@ -125,29 +132,69 @@ public enum EditState: Equatable, Sendable {
       return
     }
     let mark = marks[query.table]
-    if let mark, let stamp = readStamps[key], stamp.mark == mark, stamp.query == queryData,
-      clock().timeIntervalSince(stamp.at) >= 0, clock().timeIntervalSince(stamp.at) < 60,
+    let arrivalQuery = useArrivals && query.cursor == nil && cache != nil
+      && Set(["id", "hub_at", "deleted_at"]).isSubset(of: query.columns)
+    let now = clock()
+    if !arrivalQuery, let mark, let stamp = readStamps[key], stamp.mark == mark, stamp.query == queryData,
+      now.timeIntervalSince(stamp.at) >= 0, now.timeIntervalSince(stamp.at) < 60,
       rows[key]?.nextCursor == nil, rows[key] != nil, !cachedPages.contains(key) {
       isOnline = true; error = nil
       return
     }
     readStamps[key] = nil
     do {
-      let result = try await service.query(query)
+      var queryShape = query
+      queryShape.filter = nil
+      let fingerprint = ConnectionIdentity.digest(try encoder.encode(queryShape))
+      var page: CachedMediaPage?
+      var changed = true
+      if arrivalQuery, let mark {
+        let previous = await cache?.page(key: cacheKey, connection: connection)
+        guard current == generation, round == readRound, readTickets[key] == ticket else { return }
+        if let previous, let checkpoint = previous.checkpoint,
+          checkpoint.query == fingerprint, checkpoint.mark.value <= mark.value,
+          now.timeIntervalSince(checkpoint.baseline) >= 0,
+          now.timeIntervalSince(checkpoint.baseline) < 24 * 60 * 60,
+          lastMutation.map({ checkpoint.baseline > $0 }) ?? true
+        {
+          if checkpoint.mark == mark, checkpoint.filter == query.filter {
+            page = previous
+            changed = false
+          } else {
+            page = try await updatedPage(previous, query: query, mark: mark,
+              releaseColumn: releaseColumn, service: service)
+          }
+        }
+        guard current == generation, round == readRound, readTickets[key] == ticket else { return }
+      }
+      let result: RowPage
+      if let page {
+        result = .init(rows: page.rows, nextCursor: page.nextCursor)
+      } else {
+        result = try await service.query(query)
+        var full = CachedMediaPage(items: [], nextCursor: result.nextCursor, rows: result.rows)
+        if arrivalQuery, let mark,
+          result.rows.allSatisfy({ $0["hub_at"] == .null || arrival($0).map { $0 <= mark.value } == true })
+        {
+          full.checkpoint = .init(query: fingerprint, filter: query.filter, mark: mark, baseline: now,
+            boundary: result.nextCursor == nil ? nil : result.rows.last)
+        }
+        page = full
+      }
       guard current == generation, round == readRound, readTickets[key] == ticket else { return }
       // A successful read on the validated session ends a transient outage.
       isOnline = true
       rows[key] = result
-      if let mark, round == readRound, result.nextCursor == nil, query.cursor == nil {
+      if !arrivalQuery, let mark, result.nextCursor == nil, query.cursor == nil {
         if readStamps.count >= 50, let first = readStamps.keys.first { readStamps[first] = nil }
-        readStamps[key] = ReadStamp(query: queryData, mark: mark, at: clock())
+        readStamps[key] = ReadStamp(query: queryData, mark: mark, at: now)
       }
       cachedPages.remove(key)
       error = nil
       // A disposable cache write failing must not hide a valid network page.
-      try? await cache?.store(
-        .init(items: [], nextCursor: result.nextCursor, rows: result.rows), key: cacheKey,
-        connection: connection)
+      if changed, let page {
+        try? await cache?.store(page, key: cacheKey, connection: connection)
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -163,6 +210,41 @@ public enum EditState: Equatable, Sendable {
         cachedPages.remove(key)
         self.error = reason
       }
+    }
+  }
+  private func updatedPage(
+    _ old: CachedMediaPage, query: RowQuery, mark: TableMark, releaseColumn: String?,
+    service: any MediaService
+  ) async throws -> CachedMediaPage? {
+    guard let checkpoint = old.checkpoint else { return nil }
+    do {
+      let releaseFilter = try newlyReleasedFilter(from: checkpoint.filter, to: query.filter,
+        releaseColumn: releaseColumn)
+      var arrivals: RowPage?
+      if checkpoint.mark != mark {
+        guard !checkpoint.mark.value.isEmpty,
+          mark.value != checkpoint.mark.value || mark.count > checkpoint.mark.count,
+          let delta = try await service.arrivals(
+            table: query.table, columns: query.columns, since: checkpoint.mark.value),
+          delta.nextCursor == nil
+        else { return nil }
+        arrivals = delta
+      }
+      var releases: RowPage?
+      if let releaseFilter {
+        try Task.checkCancellation()
+        var releasedQuery = query
+        releasedQuery.filter = releaseFilter
+        releases = try await service.query(releasedQuery)
+      }
+      return try old.merging(arrivals: arrivals, releases: releases, query: query,
+        mark: mark, checkpoint: checkpoint)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch let error as HubError where error == .revoked || error == .profileChanged || error == .unavailable {
+      throw error
+    } catch {
+      return nil
     }
   }
   public func browseOffline(identity: ConnectionIdentity) {
@@ -208,6 +290,7 @@ public enum EditState: Equatable, Sendable {
     guard isOnline, connection != nil, let service, drafts.contains(draft) else { return }
     let current = generation
     marks = [:]; readStamps = [:]; readRound += 1
+    lastMutation = clock()
     switch draft.content {
     case .capture(let input, let intent):
       guard !sendingCaptures.contains(draft.id), captureReceipts[draft.id]?.state != "saved" else {

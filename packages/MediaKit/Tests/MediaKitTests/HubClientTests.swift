@@ -49,13 +49,56 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
   }
   @Test func cursorReadsSupportedMarkAndTieCountAndRejectsMissingCount() async throws {
     let client = try client()
+    let config = #"{"profile":{"id":"media","revision":"r"},"config":{"version":1,"namespace":"media","bindings":{}}}"#
     StubProtocol.install { request in
+      if request.url?.path == "/v1/consumer/config" { return (200, Data(config.utf8)) }
       #expect(request.url?.path == "/v1/cursor")
       return (200, Data(#"{"tables":{"items":"2026-01-01T00:00:00.000Z"},"at_mark":{"items":2}}"#.utf8))
     }
     #expect(try await client.tableMarks(["items"])?["items"] == .init(value: "2026-01-01T00:00:00.000Z", count: 2))
-    StubProtocol.install { _ in (200, Data(#"{"tables":{"items":"2026-01-01T00:00:00.000Z"},"at_mark":{}}"#.utf8)) }
+    StubProtocol.install { request in
+      if request.url?.path == "/v1/consumer/config" { return (200, Data(config.utf8)) }
+      return (200, Data(#"{"tables":{"items":"2026-01-01T00:00:00.000Z"},"at_mark":{}}"#.utf8))
+    }
     await #expect(throws: HubError.invalidReply) { _ = try await client.tableMarks(["items"]) }
+    StubProtocol.install { request in
+      if request.url?.path == "/v1/consumer/config" { return (409, Data(#"{"error":"profile_changed"}"#.utf8)) }
+      return (200, Data(#"{"tables":{"items":"2026-01-01T00:00:00.000Z"},"at_mark":{"items":2}}"#.utf8))
+    }
+    await #expect(throws: HubError.profileChanged) { _ = try await client.tableMarks(["items"]) }
+  }
+  @Test func arrivalsUseTheProjectedInclusivePull() async throws {
+    let client = try client()
+    let since = "2026-01-01T00:00:00.000Z"
+    let columns = ["id", "hub_at", "deleted_at"]
+    StubProtocol.install { request in
+      #expect(request.url?.path == "/v1/rows/pull")
+      #expect(request.httpMethod == "POST")
+      let body: Data
+      if let data = request.httpBody {
+        body = data
+      } else {
+        let stream = try #require(request.httpBodyStream)
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while true {
+          let count = stream.read(&buffer, maxLength: buffer.count)
+          guard count >= 0 else { throw HubError.invalidReply }
+          if count == 0 { break }
+          data.append(contentsOf: buffer.prefix(count))
+        }
+        body = data
+      }
+      let values = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+      #expect(values["table"] as? String == "items")
+      #expect(values["columns"] as? [String] == columns)
+      #expect(values["since"] as? String == since)
+      #expect(values["limit"] as? Int == 100)
+      return (200, Data(#"{"rows":[{"id":"one","hub_at":"2026-01-01T00:00:00.000Z","deleted_at":null}],"next_cursor":null}"#.utf8))
+    }
+    #expect(try await client.arrivals(table: "items", columns: columns, since: since)?.rows.count == 1)
   }
   @Test func cancelledReadsAreNotOutagesButCancelledWritesStayUncertain() async throws {
     StubProtocol.install { _ in throw URLError(.cancelled) }

@@ -66,15 +66,20 @@ never change item consumption state. Catalog date-only values are Gregorian;
 calendar comparisons retain the device time zone. A revoked credential or changed enrollment profile on any
 read, edit or capture path clears visible content and cached pages while
 preserving unsent drafts for later validated recovery.
-Refresh reads Soma's scoped table mark/count pairs before querying. Complete first
-query windows may reuse validated in-memory rows for up to 60 seconds only while
-the pair and exact query/projection stay unchanged. Changed filters/time bounds,
-incomplete windows, absent grants, malformed/refused cursors and failed reads fall
-back to bounded queries. Disconnect clears the bounded 50-stamp memo; mutations
-invalidate it and advance the read epoch. Success, error and cached fallback
-publication require the current refresh round and per-key request ticket, so
-out-of-order replies cannot replace a newer row/memo/cache winner. This is cursor invalidation and bounded requery, not row-delta sync
-or a complete replica. No cursor checkpoints or credentials are persisted.
+Refresh checks the current consumer profile and reads Soma's scoped arrival
+mark/count pairs in parallel. First browse pages store a bounded checkpoint
+with the page, scoped to the credential and exact query. A quiet mark
+reuses the matching page. A moved mark reads a single projected, inclusive
+arrival page and merges changes, including edits and tombstones. An existing
+pagination cursor retains its original sort boundary. A forward release cutoff
+fetches only the newly eligible interval. Changed filters, backward time bounds,
+pagination overflow, unsupported projections, unavailable checkpoints
+and incomplete arrival replies use the bounded server query. A full reread
+at least daily covers hard purges outside the arrival boundary. Other complete
+reads use a short-lived in-memory memo. Mutations invalidate the current round.
+Success, error and cached fallback publication require the current refresh
+round and per-key request ticket. The content cache stores bounded query
+windows and no credentials.
 Refreshing the same view keeps visible cards until its first replacement page arrives.
 Filter application immediately narrows the existing cards, reuses complete source lists
 and replans only for query changes. Search, provider and offer filters run locally.

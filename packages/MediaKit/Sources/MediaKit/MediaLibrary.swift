@@ -180,7 +180,8 @@ public struct BulkEditResult: Identifiable, Sendable {
           let binding = self.connection.bindings.items[plan.kind.rawValue] else { throw PagerError.generationChanged }
         var query = plan.query; query.cursor = cursor
         // Feed filters contain the current time; offline pages are found by their stream position.
-        await self.workspace.load(query, key: "browse:\(id):\(cursor ?? "first")", cacheKey: "\(scope):\(id):\(cursor ?? "first")")
+        await self.workspace.load(query, key: "browse:\(id):\(cursor ?? "first")", cacheKey: "\(scope):\(id):\(cursor ?? "first")",
+          useArrivals: !reuseSources, releaseColumn: binding.fields["release"])
         guard self.generation == current else { throw PagerError.generationChanged }
         guard let page = self.workspace.rows["browse:\(id):\(cursor ?? "first")"] else { throw self.workspace.error ?? HubError.unavailable }
         let decoded = try page.rows.map { try MediaRecord(kind: plan.kind, row: $0, binding: binding) }
@@ -270,7 +271,7 @@ public struct BulkEditResult: Identifiable, Sendable {
       var query = RowQuery(table: binding.table, columns: Set(binding.fields.values).sorted(), limit: 100)
       var seen = Set<String>()
       for pageNumber in 0..<10 {
-        await workspace.load(query, key: "sources:\(role):\(pageNumber)")
+        await workspace.load(query, key: "sources:\(role):\(pageNumber)", useArrivals: true)
         guard generation == self.generation else { return }
         guard let page = workspace.rows["sources:\(role):\(pageNumber)"] else { throw workspace.error ?? HubError.unavailable }
         for row in page.rows {

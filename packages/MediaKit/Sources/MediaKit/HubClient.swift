@@ -174,7 +174,20 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
     return reply
   }
-  /// Supported Soma table-arrival marks, not query deltas or a replica cursor.
+  public func arrivals(table: String, columns: [String], since: String) async throws -> RowPage? {
+    struct Input: Encodable {
+      let table: String
+      let columns: [String]
+      let since: String
+      let limit = 100
+    }
+    let input = Input(table: table, columns: columns, since: since)
+    let result: RowPage = try await request(
+      "v1/rows/pull", method: "POST", body: JSONEncoder().encode(input), limit: 8 * 1024 * 1024)
+    try validatePage(result, columns: columns, limit: input.limit)
+    return result
+  }
+  /// Supported Soma table-arrival marks.
   public func tableMarks(_ tables: [String]) async throws -> [String: TableMark]? {
     struct Input: Encodable { let tables: [String] }
     struct Reply: Decodable {
@@ -182,7 +195,13 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
       let at_mark: [String: Int]
     }
     guard !tables.isEmpty, tables.count <= 50, Set(tables).count == tables.count else { throw HubError.invalidRequest }
-    let reply: Reply = try await request("v1/cursor", method: "POST", body: JSONEncoder().encode(Input(tables: tables)))
+    // The cursor and pull endpoints enforce read scopes. Recheck the enrolled
+    // profile before using either endpoint in place of a bounded query.
+    async let check = validateArrivalAccess()
+    async let response: Reply = request("v1/cursor", method: "POST",
+      body: JSONEncoder().encode(Input(tables: tables)))
+    try await check
+    let reply = try await response
     guard Set(reply.tables.keys) == Set(tables) else { throw HubError.invalidReply }
     var result: [String: TableMark] = [:]
     for table in tables {
@@ -193,14 +212,28 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
     return result
   }
+  private func validateArrivalAccess() async throws {
+    do {
+      let _: CoreConsumerConfigReply = try await request("v1/consumer/config")
+    } catch HubError.forbidden {
+      // An invalid token is unauthorized on the session endpoint. A valid
+      // credential without a consumer config falls back to ordinary queries.
+      _ = try await sessionData()
+      throw HubError.forbidden
+    }
+  }
   public func query(_ query: RowQuery) async throws -> RowPage {
     let normalized: CoreRowsQueryRequest = try policy.invoke("normalizeRowsQuery", query)
     let result: RowPage = try await request(
       "v1/rows/query", method: "POST", body: JSONEncoder().encode(normalized),
       limit: 8 * 1024 * 1024)
-    let columns = Set(query.columns)
+    try validatePage(result, columns: query.columns, limit: normalized.limit ?? 50)
+    return result
+  }
+  private func validatePage(_ result: RowPage, columns: [String], limit: Int) throws {
+    let columns = Set(columns)
     var seen = Set<String>()
-    guard result.rows.count <= (normalized.limit ?? 50),
+    guard result.rows.count <= limit,
       result.nextCursor == nil || !(result.nextCursor?.isEmpty ?? true)
     else {
       throw HubError.invalidReply
@@ -212,7 +245,6 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         throw HubError.invalidReply
       }
     }
-    return result
   }
   public func patch(_ edit: ConditionalEdit) async throws -> PatchReceipt {
     guard !edit.values.isEmpty else { throw HubError.invalidRequest }

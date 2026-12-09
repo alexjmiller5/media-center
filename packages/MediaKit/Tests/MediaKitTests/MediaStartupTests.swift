@@ -83,6 +83,98 @@ import Observation
     #expect(fixture.queries.count == 3)
   }
 
+  @Test func relaunchReadsOnlyNewArrivalsForTheSameFeed() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (_, fixture, _, connection) = try await seed(root)
+    let firstMark = "2026-01-01T00:00:00.000Z"
+    let secondMark = "2026-01-01T00:00:01.000Z"
+    func row(_ id: String, _ mark: String, status: String = "Unseen", deleted: CoreJSONValue = .null) -> CoreRow {
+      ["id": .string(id), "title": .string(id), "status": .string(status), "saved": .number(1),
+       "updated_at": .string(mark), "hub_at": .string(mark), "deleted_at": deleted]
+    }
+    let old = row("one", firstMark)
+    let new = row("two", secondMark)
+    fixture.rows = [old]
+    fixture.marks = ["items": .init(value: firstMark, count: 1)]
+    func workspace() -> MediaWorkspace {
+      MediaWorkspace(drafts: DraftStore(directory: root),
+        cache: MediaCache(directory: root.appendingPathComponent("Cache")))
+    }
+    let first = workspace()
+    try await first.connect(identity: connection.identity, service: fixture)
+    await MediaLibrary(connection: connection, workspace: first).refresh()
+    #expect(fixture.queries.count == 1)
+
+    let fresh = workspace()
+    fresh.browseOffline(identity: connection.identity)
+    let library = MediaLibrary(connection: connection, workspace: fresh)
+    await library.refresh()
+    #expect(library.visible.map(\.title) == ["one"])
+    try await fresh.connect(identity: connection.identity, service: fixture)
+    await library.refresh()
+    #expect(fixture.queries.count == 1)
+    #expect(fixture.arrivalRequests.isEmpty)
+
+    fixture.marks = ["items": .init(value: secondMark, count: 1)]
+    fixture.rows = [old, new]
+    fixture.arrivalPage = .init(rows: [old, new], nextCursor: nil)
+    await library.refresh()
+    #expect(library.visible.map(\.title) == ["one", "two"])
+    #expect(fixture.queries.count == 1)
+    #expect(fixture.arrivalRequests.map(\.since) == [firstMark])
+    #expect(fixture.arrivalRequests.first?.columns == fixture.queries.first?.columns)
+
+    // A same-mark arrival can remove a matching row or change its query membership.
+    let gone = row("one", secondMark, deleted: .string(secondMark))
+    let finished = row("two", secondMark, status: "Done")
+    fixture.marks = ["items": .init(value: secondMark, count: 2)]
+    fixture.rows = []
+    fixture.arrivalPage = .init(rows: [gone, finished], nextCursor: nil)
+    await library.refresh()
+    #expect(library.visible.isEmpty)
+    #expect(fixture.queries.count == 1)
+    #expect(fixture.arrivalRequests.map(\.since) == [firstMark, secondMark])
+  }
+
+  @Test func persistedFeedFallsBackForUnsafeDeltasAndClearsRevokedCache() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (_, fixture, _, connection) = try await seed(root)
+    let cache = MediaCache(directory: root.appendingPathComponent("Cache"))
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root), cache: cache)
+    try await workspace.connect(identity: connection.identity, service: fixture)
+    let library = MediaLibrary(connection: connection, workspace: workspace)
+    func tick(_ second: Int) async {
+      fixture.marks = ["items": .init(value: "2026-01-01T00:00:0\(second).000Z", count: 1)]
+      await library.refresh()
+    }
+
+    await tick(1)
+    #expect(fixture.queries.count == 1)
+
+    fixture.arrivalPage = .init(rows: [], nextCursor: "more")
+    await tick(2)
+    #expect(fixture.arrivalRequests.count == 1)
+    #expect(fixture.queries.count == 2)
+
+    fixture.arrivalPage = .init(rows: [], nextCursor: nil) // missing the new mark
+    await tick(3)
+    #expect(fixture.arrivalRequests.count == 2)
+    #expect(fixture.queries.count == 3)
+
+    library.preferences.sort = .oldest
+    await tick(4)
+    #expect(fixture.arrivalRequests.count == 2)
+    #expect(fixture.queries.count == 4)
+
+    fixture.arrivalError = .revoked
+    await tick(5)
+    #expect(workspace.connection == nil)
+    #expect(fixture.queries.count == 4)
+    #expect(await cache.page(key: "feed:article:0:0:first", connection: connection.identity) == nil)
+  }
+
   @Test func fixtureDelayedRefreshRetainsRowsAndPersistsMonotonicReceipt() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -126,7 +218,7 @@ import Observation
     #expect(fixture.receiptError == nil)
   }
 
-  @Test func developmentFixtureExercisesRealStartupAndBoundedRefresh() async throws {
+  @Test func developmentFixtureExercisesRealStartupWithOneArrivalPull() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let fixture = try SyntheticStartupFixture(directory: root)
@@ -142,8 +234,8 @@ import Observation
     await launch.value
     #expect(Set(model.library?.cards.map(\.title) ?? []) == ["Cached reading", "New reading"])
     #expect(model.workspace.isOnline)
-    #expect(fixture.queries.count == 1)
-    #expect(fixture.queries.first?.limit == 50)
+    #expect(fixture.queries.isEmpty)
+    #expect(fixture.arrivalCount == 1)
   }
 
   @Test func syntheticStartupRequiresAnIsolatedUUIDWithoutOpeningSecureStorage() {

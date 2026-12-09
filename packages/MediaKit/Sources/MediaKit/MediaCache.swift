@@ -49,6 +49,7 @@ public struct CachedMediaPage: Codable, Equatable, Sendable {
   public var items: [MediaItem]
   public var rows: [CoreRow]
   public var nextCursor: String?
+  var checkpoint: ArrivalCheckpoint?
   public init(items: [MediaItem], nextCursor: String?, rows: [CoreRow] = []) {
     self.items = items
     self.rows = rows
