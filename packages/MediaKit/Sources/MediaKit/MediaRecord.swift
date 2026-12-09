@@ -31,6 +31,7 @@ public struct MediaRecord: Codable, Equatable, Sendable {
     case .tvEpisode: sourceKind = .tvShow
     case .youtubeVideo: sourceKind = .youtubeChannel
     case .article: sourceKind = .feed
+    case .podcastRelease: sourceKind = .podcast
     default: sourceKind = nil
     }
     if sourceID != nil && sourceKind == nil { throw MediaRecordError.invalidField("sourceID") }

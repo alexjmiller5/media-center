@@ -201,16 +201,34 @@ struct MediaLibraryView: View {
         #endif
       }
   }
+  private func sourceRow(_ source: MediaSource) -> some View {
+    HStack {
+      VStack(alignment: .leading) {
+        Text(source.title).font(.headline)
+        Text(source.followed ? "Following" : "Not following").foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button("Details") { sourceSelection = .init(id: source.identity) }
+        .accessibilityLabel("Details for " + source.title)
+        .accessibilityIdentifier("source.\(source.identity.kind.rawValue).\(source.identity.id)")
+      if library.canFollow(source.identity) {
+        Button(source.followed ? "Unfollow" : "Follow") {
+          Task { await library.follow(source.identity, value: !source.followed) }
+        }
+        .disabled(library.loading)
+        .accessibilityLabel((source.followed ? "Unfollow " : "Follow ") + source.title)
+      }
+    }.padding(18).background(.background, in: RoundedRectangle(cornerRadius: 12)).selectionDisabled(true)
+  }
   @ViewBuilder private var rows: some View {
     Text(subtitle).foregroundStyle(.secondary).padding(.bottom, 10).selectionDisabled(true)
     if library.section == .sources {
-      ForEach(library.sources.filter { !$0.isDeleted }, id: \.identity) { source in
-        HStack {
-          VStack(alignment: .leading) { Text(source.title).font(.headline); Text(source.followed ? "Following" : "Not following").foregroundStyle(.secondary) }
-          Spacer()
-          Button("Details") { sourceSelection = .init(id: source.identity) }.accessibilityLabel("Details for " + source.title).accessibilityIdentifier("source.\(source.identity.kind.rawValue).\(source.identity.id)")
-          if library.canFollow(source.identity) { Button(source.followed ? "Unfollow" : "Follow") { Task { await library.follow(source.identity, value: !source.followed) } }.disabled(library.loading).accessibilityLabel((source.followed ? "Unfollow " : "Follow ") + source.title) }
-        }.padding(18).background(.background, in: RoundedRectangle(cornerRadius: 12)).selectionDisabled(true)
+      let sources = library.sources.filter { !$0.isDeleted }
+      ForEach(sources.filter { $0.identity.kind != .podcast }, id: \.identity, content: sourceRow)
+      let podcasts = sources.filter { $0.identity.kind == .podcast }
+      if !podcasts.isEmpty {
+        Text("Podcasts").font(.headline).accessibilityAddTraits(.isHeader)
+        ForEach(podcasts, id: \.identity, content: sourceRow)
       }
     } else if library.section == .feed {
       ForEach(library.cards) { card in
@@ -313,7 +331,7 @@ struct MediaCardView: View {
 }
 
 private func kindLabel(_ kind: MediaKind) -> String {
-  switch kind { case .article: "Article"; case .youtubeVideo: "Video"; case .tvShow: "TV show"; case .tvEpisode: "TV episode"; case .movie: "Film"; case .podcastEpisode: "Podcast episode"; case .book: "Book" }
+  switch kind { case .article: "Article"; case .youtubeVideo: "Video"; case .tvShow: "TV show"; case .tvEpisode: "TV episode"; case .movie: "Film"; case .podcastEpisode: "Podcast episode"; case .podcastRelease: "Podcast release"; case .book: "Book" }
 }
 
 struct FeedFiltersView: View {
@@ -379,21 +397,51 @@ struct SourceDetailsView: View {
   @State private var date = Date()
   @State private var applying = false
   @State private var result: String?
+  @State private var releases: [MediaItem]?
+  @State private var releaseLoadFailed = false
   private var source: MediaSource? { library.sources.first { $0.identity == identity } }
   var body: some View {
     ScrollView { VStack(alignment: .leading, spacing: 18) {
       Text(source?.title ?? "Source details").font(.title2.bold())
       Text(source?.followed == true ? "Following" : "Not following").foregroundStyle(.secondary)
-      Text("The feed includes releases from this date onward. Older items remain in the Library and can be saved individually.").foregroundStyle(.secondary)
+      if identity.kind == .podcast {
+        if let source, library.canFollow(identity) {
+          Button(source.followed ? "Unfollow" : "Follow") {
+            Task {
+              applying = true
+              result = await library.follow(identity, value: !source.followed) ? nil : library.message ?? "Could not confirm the change."
+              applying = false
+            }
+          }.disabled(applying || library.loading)
+        }
+        Text("Recent episodes").font(.headline).accessibilityAddTraits(.isHeader)
+        if let releases {
+          if releases.isEmpty { Text("No episodes available yet.").foregroundStyle(.secondary) }
+          ForEach(releases, id: \.identity) { episode in
+            if let url = episode.url { Link(episode.title, destination: url) }
+          }
+        } else if releaseLoadFailed {
+          Text("Could not load recent episodes.").foregroundStyle(.secondary)
+        } else { ProgressView() }
+      } else {
+        Text("The feed includes releases from this date onward. Older items remain in the Library and can be saved individually.").foregroundStyle(.secondary)
+      }
       if source?.followed == true && library.canFollow(identity) {
         DatePicker("Feed starts", selection: $date).accessibilityIdentifier("source.feed-start")
         Button("Update feed start") {
           Task { applying = true; result = await library.setFeedStart(identity, date: date) ? "Updated" : library.message ?? "Could not confirm the change."; applying = false }
         }.disabled(applying || source?.feedSince == date).accessibilityIdentifier("source.apply")
-      } else { Text("Follow this source before choosing its feed start.") }
+      } else if identity.kind != .podcast { Text("Follow this source before choosing its feed start.") }
       if let result { Text(result) }
       Button("Done") { dismiss() }.disabled(applying).accessibilityIdentifier("source.done")
     }.padding(24) }.frame(minWidth: 320, idealWidth: 480, minHeight: 360)
-      .task(id: identity) { date = source?.feedSince ?? library.now }
+      .task(id: identity) {
+        date = source?.feedSince ?? library.now
+        if identity.kind == .podcast {
+          do { releases = try await library.recentPodcastReleases(identity) }
+          catch is CancellationError { }
+          catch { releaseLoadFailed = true }
+        }
+      }
   }
 }

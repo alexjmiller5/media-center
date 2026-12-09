@@ -115,3 +115,31 @@ def test_episode_stills_requires_the_exact_optional_grants(scopes, enabled):
         return httpx.Response(200, json={"scopes": scopes})
 
     assert make_client(handler).episode_stills_enabled() is enabled
+
+
+def test_podcast_ingestion_requires_all_projected_reads_and_release_write():
+    columns = {
+        "podcast_sources": ["id", "hub_at", "deleted_at", "rss_url"],
+        "podcast_releases": [
+            "id",
+            "hub_at",
+            "deleted_at",
+            "source_id",
+            "title",
+            "url",
+            "published_at",
+        ],
+    }
+    scopes = {
+        f"tables:read:{table}:{column}" for table, fields in columns.items() for column in fields
+    }
+    scopes.add("tables:write:podcast_releases")
+
+    def handler(request):
+        assert request.url.path == "/v1/session"
+        return httpx.Response(200, json={"scopes": sorted(scopes)})
+
+    client = make_client(handler)
+    assert client.podcast_ingestion_enabled()
+    scopes.remove("tables:read:podcast_releases:published_at")
+    assert not client.podcast_ingestion_enabled()

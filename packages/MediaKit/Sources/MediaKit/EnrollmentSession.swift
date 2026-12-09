@@ -358,15 +358,15 @@ public struct PendingApproval: Equatable, Sendable {
     if bindings.items.values.contains(where: { $0.fields["offlineFile"] != nil }) {
       allowed.insert("files:read:youtube/")
     }
-    let libraryOnlyTables = Set(bindings.items.compactMap { role, binding in
-      MediaKind(rawValue: role)?.isLibraryOnly == true ? binding.table : nil
+    let readOnlyTables = Set(bindings.items.compactMap { role, binding in
+      MediaKind(rawValue: role)?.isReadOnly == true ? binding.table : nil
     })
     let legacyPodcastGrants = Self.legacyPodcastPatchGrants(profile: profile.id, bindings: bindings)
     stage = "grants"
     guard Set(session.scopes).isSubset(of: allowed),
       !session.scopes.contains(where: { scope in
         !legacyPodcastGrants.contains(scope)
-          && libraryOnlyTables.contains(where: { scope.hasPrefix("tables:patch:\($0):") })
+          && readOnlyTables.contains(where: { scope.hasPrefix("tables:patch:\($0):") })
       })
     else { throw HubError.forbidden }
     var metadata: [String: [PropertyMetadata]] = [:]

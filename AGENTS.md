@@ -2,7 +2,12 @@
 
 Media Center: native iPhone and Mac clients plus a daily poller that ingests TV episodes (TMDB), YouTube
 uploads (YouTube Data API) and articles (RSS, link scraping, public Bluesky
-and Chrome consumer feature updates) into a Soma hub.
+and Chrome consumer feature updates) into a Soma hub. An optional poller stage
+reads registered public podcast RSS sources and stores dated release metadata
+separately from curated Podcast Library records. The stage is enabled by complete
+projected source and release reads plus the release-write grant. Follow changes use the source’s
+revision and UTC start boundary. The release binding grants read-only browsing
+and playback links without a listening-state mutation.
 The Python service runs on Modal as a single cron job.
 `packages/MediaKit` contains native client models, feed rules, scoped HTTP
 transport, canonical enrollment policy, bounded content cache and draft state.

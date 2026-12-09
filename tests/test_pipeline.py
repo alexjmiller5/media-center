@@ -895,3 +895,46 @@ def test_sync_tv_updates_still_without_clearing_old_images_or_user_fields():
             for row in hub.pushed.get("tv_episodes", [])
         ] == expected
         assert hub.tables["tv_episodes"][0]["status"] == "Finished"
+
+
+def test_podcast_sync_caps_initial_import_and_only_updates_release_metadata():
+    url = "https://publisher.test/show.rss"
+    source = {"id": "show-1", "rss_url": url}
+    curated = {"id": "existing", "status": "Finished", "date_listened": "2024-01-12"}
+    hub = FakeHub({"podcast_sources": [source], "podcast_episodes": [curated]})
+
+    def item(day, audio=None):
+        return (
+            f"<item><guid isPermaLink='false'>episode-{day}</guid>"
+            f"<title>Episode {day}</title><pubDate>{day} Dec 2026 12:00:00 GMT</pubDate>"
+            f"<enclosure url='https://audio.test/{audio or day}.mp3' type='audio/mpeg' /></item>"
+        )
+
+    def feed(items):
+        return (
+            "<rss version='2.0'><channel><title>Test</title>" + "".join(items) + "</channel></rss>"
+        )
+
+    first = feed([item(day) for day in range(1, 13)] + [item(12)])
+    with http_for([(url, first)]) as http:
+        result = pipeline.sync_podcasts(hub, http)
+    assert result == {"sources": 1, "releases": 10, "failed": 0, "rejected": 0}
+    saved_release = next(r for r in hub.tables["podcast_releases"] if r["title"] == "Episode 12")
+    saved_release["saved"] = 1
+    saved_release["status"] = "Finished"
+    stable_id = saved_release["id"]
+    second = feed([item(12, "updated"), item(13), item(1), "<item><title>Invalid</title></item>"])
+    with http_for([(url, second)]) as http:
+        result = pipeline.sync_podcasts(hub, http)
+    assert result["releases"] == 1
+    assert result["failed"] == result["rejected"] == 0
+    changed = next(r for r in hub.tables["podcast_releases"] if r["id"] == stable_id)
+    assert changed["url"] == "https://audio.test/updated.mp3"
+    assert changed["saved"] == 1
+    assert changed["status"] == "Finished"
+    assert len(hub.tables["podcast_releases"]) == 11
+    assert hub.tables["podcast_episodes"] == [curated]
+    assert set(hub.pushed) == {"podcast_releases"}
+    with http_for([]) as http:
+        assert pipeline.sync_podcasts(hub, http)["failed"] == 1
+    assert len(hub.tables["podcast_releases"]) == 11

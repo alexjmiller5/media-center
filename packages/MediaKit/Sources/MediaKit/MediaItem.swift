@@ -1,9 +1,10 @@
 import Foundation
 
 public enum MediaKind: String, Codable, CaseIterable, Sendable {
-  case movie, tvShow, tvEpisode, youtubeVideo, article, podcastEpisode, book
+  case movie, tvShow, tvEpisode, youtubeVideo, article, podcastEpisode, book, podcastRelease
 
   public var isLibraryOnly: Bool { self == .book || self == .podcastEpisode }
+  var isReadOnly: Bool { isLibraryOnly || self == .podcastRelease }
 }
 public struct MediaIdentity: Hashable, Codable, Sendable {
   public var kind: MediaKind
@@ -20,7 +21,7 @@ public struct MediaIdentity: Hashable, Codable, Sendable {
     return URL(string: "https://www.themoviedb.org/movie/\(number)")
   }
 }
-public enum SourceKind: String, Codable, Sendable { case tvShow, youtubeChannel, feed }
+public enum SourceKind: String, Codable, Sendable { case tvShow, youtubeChannel, feed, podcast }
 public struct SourceIdentity: Hashable, Codable, Sendable {
   public var kind: SourceKind
   public var id: String

@@ -573,3 +573,35 @@ import Testing
   func captureReceipt(id: String) async throws -> CaptureReceipt { try await base.captureReceipt(id: id) }
   func close() { base.close() }
 }
+
+extension MediaLibraryTests {
+  @Test func podcastFollowShowsNewReleaseWithoutEditingListeningHistory() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = try SyntheticMediaService(libraryCatalog: true, podcastSources: true)
+    let workspace = MediaWorkspace(drafts: DraftStore(directory: root))
+    try await workspace.connect(identity: service.connection.identity, service: service)
+    var clock = service.now
+    let library = MediaLibrary(connection: service.connection, workspace: workspace, now: clock)
+    let source = SourceIdentity(kind: .podcast, id: "podcast-source")
+    let curated = service.tables["podcasts"]
+    await library.refresh()
+    #expect(library.cards.allSatisfy { $0.identity.kind != .podcastRelease })
+    let recent = try await library.recentPodcastReleases(source)
+    #expect(Set(recent.map(\.identity.id)) == ["release-new", "release-old"])
+
+    #expect(await library.follow(source, value: true))
+    #expect(service.tables["podcast_sources"]?.first?["since"] == .string(FeedQueryPlan.timestamp(service.now)))
+    clock = service.now.addingTimeInterval(60)
+    await library.refresh()
+    #expect(library.cards.filter { $0.identity.kind == .podcastRelease }.map(\.identity.id) == ["release-new"])
+    let release = MediaIdentity(kind: .podcastRelease, id: "release-new")
+    library.opened(release)
+    #expect(library.review == nil)
+    #expect(!(await library.edit(release, role: "status", value: .string("Finished"))))
+    #expect(await library.follow(source, value: false))
+    #expect(library.cards.allSatisfy { $0.identity.kind != .podcastRelease })
+    #expect(service.tables["podcasts"] == curated)
+    #expect(service.writeAttempts == 2)
+  }
+}

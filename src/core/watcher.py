@@ -7,6 +7,7 @@ Plain Python, no Modal imports - feedparser does the format handling
 from calendar import timegm
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import feedparser
 
@@ -34,4 +35,31 @@ def parse_feed(content: str | bytes) -> list[Entry]:
         entries.append(
             Entry(guid=e.get("id") or link, title=e.get("title", ""), url=link, published=published)
         )
+    return entries
+
+
+def parse_podcast(content: bytes) -> list[Entry]:
+    """Return dated RSS entries with a publisher GUID and a playable enclosure."""
+    parsed = feedparser.parse(content)
+    if not parsed.version or parsed.bozo:
+        raise ValueError("Malformed podcast feed")
+    entries = []
+    for entry in parsed.entries:
+        guid = entry.get("id", "").strip()
+        title = entry.get("title", "").strip()
+        published = entry.get("published_parsed")
+        if not guid or not title or not published:
+            continue
+        for enclosure in entry.get("enclosures", []):
+            url = enclosure.get("href", "")
+            try:
+                address = urlsplit(url)
+                playable = address.scheme == "https" and address.hostname and not address.username
+            except ValueError:
+                playable = False
+            if playable and enclosure.get("type", "").lower().startswith("audio/"):
+                entries.append(
+                    Entry(guid, title, url, datetime.fromtimestamp(timegm(published), UTC))
+                )
+                break
     return entries

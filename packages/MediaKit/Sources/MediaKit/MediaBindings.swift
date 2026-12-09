@@ -88,6 +88,7 @@ public struct MediaBindings: Codable, Equatable, Sendable {
       guard let kind = MediaKind(rawValue: role) else { throw BindingError.invalidRole(role) }
       var required = ["id", "title", "status", "updatedAt", "hubAt", "deletedAt"]
       if !kind.isLibraryOnly { required.append("saved") }
+      if kind == .podcastRelease { required += ["sourceID", "release", "url"] }
       try validate(
         binding, role: role, required: required,
         scopes: scopes, metadata: metadata)

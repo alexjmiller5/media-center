@@ -286,6 +286,24 @@ public struct BulkEditResult: Identifiable, Sendable {
     }
     sources = loaded; sourcesComplete = complete
   }
+  public func recentPodcastReleases(_ source: SourceIdentity) async throws -> [MediaItem] {
+    guard source.kind == .podcast,
+      let binding = connection.bindings.items[MediaKind.podcastRelease.rawValue],
+      let parent = binding.fields["sourceID"], let deleted = binding.fields["deletedAt"]
+    else { return [] }
+    let key = "podcast-releases:\(source.id)"
+    var query = FeedQueryPlan.browse(binding: binding)
+    query.limit = 10
+    query.filter = FeedQueryPlan.all([
+      FeedQueryPlan.predicate(parent, "eq", .string(source.id)),
+      FeedQueryPlan.predicate(deleted, "is_null", .bool(true))
+    ])
+    await workspace.load(query, key: key)
+    try Task.checkCancellation()
+    guard workspace.connection == connection.identity, let page = workspace.rows[key]
+    else { throw workspace.error ?? HubError.unavailable }
+    return try page.rows.map { try MediaRecord(kind: .podcastRelease, row: $0, binding: binding).item }
+  }
   public func loadDetail(_ id: MediaIdentity) async {
     guard let binding = connection.bindings.items[id.kind.rawValue] else { return }
     let current = generation
@@ -330,7 +348,7 @@ public struct BulkEditResult: Identifiable, Sendable {
     return episodes.filter { $0.source?.id == showID && $0.season == season && ($0.episode ?? 0) > 0 && $0.isActive && $0.release?.isReleased(at: now, calendar: calendar) == true }
   }
   public func canEdit(_ id: MediaIdentity, role: String) -> Bool {
-    guard !id.kind.isLibraryOnly, workspace.isOnline, workspace.connection == connection.identity,
+    guard !id.kind.isReadOnly, workspace.isOnline, workspace.connection == connection.identity,
       let binding = connection.bindings.items[id.kind.rawValue], let column = binding.fields[role],
       connection.metadata[binding.table]?.first(where: { $0.column == column })?.readOnly == false else { return false }
     return connection.session.scopes.contains("tables:patch:\(binding.table):\(column)")

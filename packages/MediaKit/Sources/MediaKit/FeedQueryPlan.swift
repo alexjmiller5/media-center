@@ -83,6 +83,7 @@ public enum FeedQueryPlan {
   }
   private static func matches(_ source: SourceKind, _ kind: MediaKind) -> Bool {
     (source == .youtubeChannel && kind == .youtubeVideo) || (source == .feed && kind == .article)
+      || (source == .podcast && kind == .podcastRelease)
       || (source == .tvShow && [.tvShow, .tvEpisode].contains(kind))
   }
   public static func precedes(_ lhs: MediaItem, _ rhs: MediaItem, sort: FeedSort, calendar: Calendar) -> Bool {

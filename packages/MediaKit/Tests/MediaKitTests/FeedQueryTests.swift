@@ -37,3 +37,24 @@ import Testing
     #expect(queries.contains("channel-one"))
   }
 }
+
+@Test @MainActor func podcastReleasesRespectFollowDateAndCuratedEpisodesStayOutOfFeed() throws {
+  let kind = try #require(MediaKind(rawValue: "podcastRelease"))
+  let sourceKind = try #require(SourceKind(rawValue: "podcast"))
+  let binding = RecordBinding(table: "releases", fields: ["id":"id", "status":"status", "saved":"saved", "release":"published_at", "sourceID":"source_id", "deletedAt":"deleted_at"], statuses: ["Not Started": .notStarted])
+  let boundary = Date(timeIntervalSince1970: 100)
+  let now = Date(timeIntervalSince1970: 300)
+  let source = MediaSource(identity: .init(kind: sourceKind, id: "show"), title: "Example", followed: true, feedSince: boundary)
+  let plan = FeedQueryPlan.streams(bindings: .init(items: ["podcastRelease": binding, "podcastEpisode": binding], sources: [:]), metadata: [:], sources: [source], preferences: .init(), now: now, calendar: .current)
+  let queries = try #require(String(data: JSONEncoder().encode(plan.map(\.query)), encoding: .utf8))
+  #expect(Set(plan.map(\.kind)) == [kind])
+  #expect(queries.contains("show"))
+  #expect(queries.contains(FeedQueryPlan.timestamp(boundary)))
+
+  let fresh = MediaItem(identity: .init(kind: kind, id: "fresh"), title: "Fresh", source: source.identity, release: .instant(now), state: .notStarted)
+  let older = MediaItem(identity: .init(kind: kind, id: "older"), title: "Older", source: source.identity, release: .instant(boundary.addingTimeInterval(-1)), state: .notStarted)
+  let curated = MediaItem(identity: .init(kind: .podcastEpisode, id: "curated"), title: "Curated", source: source.identity, release: .instant(now), state: .notStarted, saved: true)
+  let candidates = [fresh, older, curated]
+  #expect(FeedPolicy.cards(items: candidates, sources: [source], now: now, calendar: .current).map(\.identity.id) == ["fresh"])
+  #expect(FeedPolicy.cards(items: candidates, sources: [], now: now, calendar: .current).isEmpty)
+}

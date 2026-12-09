@@ -81,7 +81,10 @@ def poller(monkeypatch, tmp_path):
         hub,
         "HubClient",
         lambda *args: SimpleNamespace(
-            availability_config=available_config, episode_stills_enabled=lambda: False
+            availability_config=available_config,
+            poller_scopes=set,
+            episode_stills_enabled=lambda _: False,
+            podcast_ingestion_enabled=lambda _: False,
         ),
     )
     monkeypatch.setattr(
@@ -106,7 +109,14 @@ def test_poll_pings_after_durable_commit_even_when_sources_have_no_new_outputs(p
 
 @pytest.mark.parametrize(
     "condition",
-    ["missing-result", "request-failed", "rejected", "configuration-unavailable", "stale-region"],
+    [
+        "missing-result",
+        "request-failed",
+        "rejected",
+        "podcast-failed",
+        "configuration-unavailable",
+        "stale-region",
+    ],
 )
 def test_a_partial_poll_keeps_its_results_but_withholds_the_heartbeat(poller, condition):
     if condition == "missing-result":
@@ -115,6 +125,8 @@ def test_a_partial_poll_keeps_its_results_but_withholds_the_heartbeat(poller, co
         poller.outcome.summary["youtube"]["failed"] = 1
     elif condition == "rejected":
         poller.outcome.summary["tv"]["rejected"] = 1
+    elif condition == "podcast-failed":
+        poller.outcome.summary["podcasts"] = {"failed": 1, "rejected": 0}
     elif condition == "configuration-unavailable":
         poller.outcome.config_fails = True
     elif condition == "stale-region":

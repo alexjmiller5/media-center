@@ -32,6 +32,12 @@ READS = {
 }
 
 
+PODCAST_READS = {
+    "podcast_sources": ["rss_url"],
+    "podcast_releases": ["source_id", "title", "url", "published_at"],
+}
+
+
 def now_iso() -> str:
     now = datetime.now(UTC)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
@@ -87,18 +93,33 @@ class HubClient:
             raise ValueError("Incomplete identity read")
         return row
 
-    def episode_stills_enabled(self) -> bool:
-        """Old consumer grants can keep running without the optional still column."""
+    def poller_scopes(self) -> set[str]:
         try:
             response = self._http.get(f"{self.url}/v1/session", headers=self._headers)
             response.raise_for_status()
             session = response.json()
         except (httpx.HTTPError, ValueError):
-            return False
+            return set()
         scopes = session.get("scopes") if isinstance(session, dict) else None
-        return isinstance(scopes, list) and (
-            "tables:read:tv_episodes:still_url" in scopes and "tables:write:tv_episodes" in scopes
+        return (
+            {scope for scope in scopes if isinstance(scope, str)}
+            if isinstance(scopes, list)
+            else set()
         )
+
+    def episode_stills_enabled(self, scopes: set[str] | None = None) -> bool:
+        """Old consumer grants can keep running without the optional still column."""
+        active = self.poller_scopes() if scopes is None else scopes
+        return {"tables:read:tv_episodes:still_url", "tables:write:tv_episodes"} <= active
+
+    def podcast_ingestion_enabled(self, scopes: set[str] | None = None) -> bool:
+        active = self.poller_scopes() if scopes is None else scopes
+        required = {
+            f"tables:read:{table}:{column}"
+            for table, fields in PODCAST_READS.items()
+            for column in ("id", "hub_at", "deleted_at", *fields)
+        }
+        return required | {"tables:write:podcast_releases"} <= active
 
     def availability_config(self) -> dict | None:
         response = self._http.get(f"{self.url}/v1/consumer/config", headers=self._headers)
@@ -173,12 +194,22 @@ class CachedHub:
     caller saves between runs; losing it costs one full read.
     """
 
-    def __init__(self, hub: HubClient, state: dict | None = None, *, episode_stills: bool = False):
+    def __init__(
+        self,
+        hub: HubClient,
+        state: dict | None = None,
+        *,
+        episode_stills: bool = False,
+        podcasts: bool = False,
+    ):
         self._hub = hub
         self.episode_stills = episode_stills
+        self.podcasts = podcasts
         self._reads = READS
         if episode_stills:
             self._reads = {**READS, "tv_episodes": [*READS["tv_episodes"], "still_url"]}
+        if podcasts:
+            self._reads = {**self._reads, **PODCAST_READS}
         if (state or {}).get("v") != STATE_VERSION or state.get("endpoint") != hub.url:
             state = {}
         self._pull = state.get("pull") or {"v": 1, "endpoint": hub.url, "tables": {}}

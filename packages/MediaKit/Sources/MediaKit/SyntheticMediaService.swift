@@ -15,7 +15,7 @@ import Observation
   public private(set) var writeAttempts = 0
   public private(set) var tables: [String: [CoreRow]] = [:]
   private var captures: [String: CaptureReceipt] = [:]
-  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000), streaming: Bool = false, libraryCatalog: Bool = false) throws {
+  public init(now: Date = Date(timeIntervalSince1970: 1_790_856_000), streaming: Bool = false, libraryCatalog: Bool = false, podcastSources: Bool = false) throws {
     self.now = now
     let statuses: [String: ConsumptionState] = ["Unseen": .notStarted, "Next": .priority, "Watching": .inProgress, "Finished": .finished, "Abandoned": .gaveUp, "Some watched": .watchedParts]
     let common = ["id":"id", "title":"heading", "status":"state", "saved":"kept", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at", "release":"released", "url":"link", "consumedAt":"completed", "note":"notes", "tags":"labels"]
@@ -35,6 +35,10 @@ import Observation
       bindings.items["book"] = .init(table: "books", fields: fields, statuses: statuses)
       bindings.items["podcastEpisode"] = .init(table: "podcasts", fields: common, statuses: statuses)
     }
+    if podcastSources {
+      bindings.items["podcastRelease"] = .init(table: "podcast_releases", fields: articles, statuses: statuses)
+      bindings.sources["podcast"] = .init(table: "podcast_sources", fields: source)
+    }
     if streaming {
       let engine = ["id":"id", "updatedAt":"updated_at", "hubAt":"hub_at", "deletedAt":"deleted_at"]
       func binding(_ table: String, _ fields: [String: String]) -> RecordBinding { .init(table: table, fields: engine.merging(fields) { _, new in new }) }
@@ -50,7 +54,7 @@ import Observation
       for (role, column) in binding.fields {
         scopes.insert("tables:read:\(binding.table):\(column)")
         scopes.insert("catalog:read:\(binding.table):\(column)")
-        let editable = !["books", "podcasts"].contains(binding.table) && ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince", "requestedAt"].contains(role)
+        let editable = !["books", "podcasts", "podcast_releases"].contains(binding.table) && ["status", "saved", "consumedAt", "note", "tags", "follow", "feedSince", "requestedAt"].contains(role)
         if editable { scopes.insert("tables:patch:\(binding.table):\(column)") }
         let type: String
         switch role {
@@ -94,6 +98,16 @@ import Observation
       var podcast = row("podcast-one", "A weekly interview", days: -500, saved: true, status: "Watching")
       podcast["completed"] = .string("2025-05-01")
       tables["podcasts"] = [podcast]
+    }
+    if podcastSources {
+      var show = sourceRow("podcast-source", "Example Podcast")
+      show["followed"] = .bool(false)
+      show["since"] = .null
+      tables["podcast_sources"] = [show]
+      tables["podcast_releases"] = [
+        row("release-old", "Archive release", parent: "podcast-source"),
+        row("release-new", "New release", days: 0.0005, parent: "podcast-source")
+      ]
     }
     var video = row("video-one", "How a coastline changes", parent: "channel-one")
     video["seconds"] = .number(840); video["short"] = .bool(false)

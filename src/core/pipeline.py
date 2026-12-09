@@ -6,6 +6,7 @@ use atomic insert-if-absent writes; the cached snapshot only avoids redundant
 requests.
 """
 
+from datetime import UTC
 from hashlib import sha256
 
 import httpx
@@ -14,6 +15,8 @@ import structlog
 from core import feeds as feeds_mod
 from core import tmdb, youtube
 from core.hub import CachedHub, imported_from, legacy_edge_id, now_iso
+
+from core.watcher import parse_podcast
 
 log = structlog.get_logger()
 CHUNK = 200
@@ -226,6 +229,74 @@ def sync_feeds(hub: CachedHub, http: httpx.Client) -> dict:
     return out
 
 
+def sync_podcasts(hub: CachedHub, http: httpx.Client) -> dict:
+    sources = hub.pull("podcast_sources", ["id", "rss_url"])
+    facts = ["title", "url", "published_at"]
+    stored = {
+        row["id"]: row
+        for row in hub.pull(
+            "podcast_releases", ["id", "source_id", "deleted_at", *facts], include_deleted=True
+        )
+    }
+    out = {"sources": len(sources), "releases": 0, "failed": 0, "rejected": 0}
+    for source in sources:
+        source_id = source["id"]
+        try:
+            url = httpx.URL(source["rss_url"])
+            if url.scheme != "https" or not url.host or url.userinfo:
+                raise ValueError("Invalid podcast source URL")
+            response = http.get(url, timeout=30)
+            response.raise_for_status()
+            rows = {}
+            for entry in parse_podcast(response.content):
+                release_id = sha256(f"{source_id}\0{entry.guid}".encode()).hexdigest()
+                rows.setdefault(
+                    release_id,
+                    {
+                        "id": release_id,
+                        "source_id": source_id,
+                        "title": entry.title,
+                        "url": entry.url,
+                        "published_at": entry.published.astimezone(UTC)
+                        .isoformat(timespec="milliseconds")
+                        .replace("+00:00", "Z"),
+                    },
+                )
+            stored_dates = [
+                row["published_at"] for row in stored.values() if row["source_id"] == source_id
+            ]
+            boundary = min(stored_dates, default=None)
+            ordered = sorted(
+                rows.values(), key=lambda row: (row["published_at"], row["id"]), reverse=True
+            )
+            stamp = now_iso()
+            inserts, updates = [], []
+            for index, row in enumerate(ordered):
+                if old := stored.get(row["id"]):
+                    if not old["deleted_at"] and any(old[field] != row[field] for field in facts):
+                        updates.append(
+                            {
+                                "id": row["id"],
+                                **{col: row[col] for col in facts},
+                                "updated_at": stamp,
+                            }
+                        )
+                elif (index < 10 and len(stored_dates) < 10) or (
+                    boundary and row["published_at"] >= boundary
+                ):
+                    inserts.append(
+                        {**row, "status": "Not Started", "saved": 0, "updated_at": stamp}
+                    )
+            known = set(stored)
+            _ingest(hub, "podcast_releases", inserts, known, set(), out, "releases")
+            for i in range(0, len(updates), CHUNK):
+                _push(hub, "podcast_releases", updates[i : i + CHUNK], out)
+        except Exception as exc:
+            out["failed"] += 1
+            _log_failure("podcast_failed", exc, source=source_id)
+    return out
+
+
 SOURCE_TABLES = ("tv_shows", "youtube_channels", "feeds")
 
 
@@ -282,6 +353,10 @@ def run_daily(hub: CachedHub, http: httpx.Client, settings, save=None) -> dict:
         out[kind] = _safe(kind, fn, *args)
         if save:
             save(hub.state)
+    if getattr(hub, "podcasts", False):
+        out["podcasts"] = _safe("podcasts", sync_podcasts, hub, http)
+        if save:
+            save(hub.state)
     out["reads"] = hub.reads
     log.info("hub_reads", **hub.reads)
     return out
@@ -295,6 +370,8 @@ def incomplete_stages(result: dict, *, availability_expected: bool) -> list[str]
         "youtube": ("failed", "rejected"),
         "feeds": ("failed", "rejected"),
     }
+    if "podcasts" in result:
+        checks["podcasts"] = ("failed", "rejected")
     if availability_expected or "availability" in result:
         checks["availability"] = ("failed", "unsupported_regions")
     return [
