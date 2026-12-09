@@ -124,6 +124,8 @@ class WorkflowTests(unittest.TestCase):
             command.write_text("#!/bin/bash\nexec sleep 30\n")
             pid_file = root / "iphone-normal.pid"
             pid_file.unlink(missing_ok=True)
+            log_file = root / "iphone-normal.log"
+            log_file.unlink()
             process = subprocess.Popen(
                 ["bash", "-e", "-o", "pipefail", "-c", normal["run"]],
                 env={
@@ -138,12 +140,14 @@ class WorkflowTests(unittest.TestCase):
             )
             try:
                 for _ in range(100):
-                    if pid_file.exists():
+                    if pid_file.exists() and log_file.exists():
                         break
                     time.sleep(0.01)
                 self.assertTrue(
                     pid_file.exists(), "The UI stage must retain its owned child identity"
                 )
+                # The process-substitution logger can start after the shell writes the PID.
+                self.assertTrue(log_file.exists(), "The cancellation logger must be ready")
                 child = int(pid_file.read_text())
                 process.send_signal(signal.SIGTERM)
                 self.assertEqual(process.wait(timeout=5), 143)
