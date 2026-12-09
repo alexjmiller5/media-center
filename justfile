@@ -102,6 +102,10 @@ install ipa:
 ota ipa:
     python3 scripts/ota-install.py "{{ipa}}"
 
+# Retain an approved, verified IPA through its earliest signing expiry.
+ota-retain signing_expiry ipa:
+    ota-install --retain-until {{quote(signing_expiry)}} {{quote(ipa)}}
+
 # Stream logs from the deployed poller
 logs:
     modal app logs media-center
