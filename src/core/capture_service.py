@@ -236,7 +236,7 @@ def _encode_request(request, allowed_fields):
     return encoded
 
 
-def gateway_request(service, authorization, envelope):
+def gateway_operation(service, authorization, envelope):
     """Accept the existing delegated request format on the owning service."""
     if not isinstance(envelope, dict) or envelope.get("action") not in ("submit", "get"):
         raise ValueError("Invalid gateway request")
@@ -247,9 +247,14 @@ def gateway_request(service, authorization, envelope):
     if len(json.dumps(envelope, separators=(",", ":"), allow_nan=False).encode()) > 65536:
         raise ValueError("Capture too large")
     caller = service.authenticate(authorization, envelope)
-    if submit:
-        return service.submit(caller, envelope[argument])
-    return service.receipt(caller, envelope[argument])
+    return envelope["action"], {"caller": caller, argument: envelope[argument]}
+
+
+def gateway_request(service, authorization, envelope):
+    action, operation = gateway_operation(service, authorization, envelope)
+    if action == "submit":
+        return service.submit(**operation)
+    return service.receipt(**operation)
 
 
 def restore_saved_receipts(store, records):
@@ -312,9 +317,14 @@ def gateway_http_response(service, authorization, raw_body):
     """Return the status and receipt expected by the existing Soma adapter."""
     if not isinstance(raw_body, bytes) or len(raw_body) > 65536:
         return 400, {"error": "invalid capture"}
+    return gateway_result(
+        lambda: gateway_request(service, authorization, json.loads(raw_body.decode("utf-8")))
+    )
+
+
+def gateway_result(run):
     try:
-        envelope = json.loads(raw_body.decode("utf-8"))
-        return 200, gateway_request(service, authorization, envelope)
+        return 200, run()
     except Unauthorized:
         return 401, {"error": "unauthorized"}
     except NotFound:

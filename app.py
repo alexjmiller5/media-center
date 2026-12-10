@@ -1,13 +1,18 @@
 """Modal deployment shim - ALL infrastructure lives here, as code.
 
 Business logic stays in src/core/ (plain Python, no Modal imports). This
-file maps it onto Modal: image, secrets, state volume, one daily cron. No HTTP
-endpoints: nothing calls this app.
+file maps it onto Modal: image, secrets, state volumes, the daily poller and
+the separately authenticated capture gateway.
 """
 
+import json
+import os
 from pathlib import Path
+from typing import Annotated
 
 import modal
+from fastapi import Header
+from fastapi.responses import JSONResponse
 
 APP_NAME = "media-center"  # also the Modal secret name (see justfile sync-secrets)
 
@@ -119,15 +124,20 @@ def main() -> None:
 capture_state = modal.Volume.from_name(f"{APP_NAME}-capture-state", create_if_missing=True)
 
 
+def _capture_gateways():
+    return json.loads(os.environ.get("CAPTURE_GATEWAYS", "{}"))
+
+
 @app.function(
     image=image,
+    secrets=[modal.Secret.from_name(f"{APP_NAME}-capture")],
     volumes={"/capture-state": capture_state},
     max_containers=1,
-    timeout=60,
+    timeout=240,
 )
-def capture_receipt_operator(operation: str, payload: list):
-    """Private Modal operator function. There is no public import endpoint."""
-    from core.capture_service import restore_saved_receipts
+def capture_receipt_operator(operation: str, payload: list | dict):
+    """Private serialized worker for all capture receipt mutations."""
+    from core.capture_service import CaptureService, restore_saved_receipts
     from core.capture_store import CaptureStore
 
     store = CaptureStore("/capture-state/receipts", capture_state.commit)
@@ -135,4 +145,47 @@ def capture_receipt_operator(operation: str, payload: list):
         return restore_saved_receipts(store, payload)
     if operation == "readback" and isinstance(payload, list) and 1 <= len(payload) <= 20:
         return [{"key": key, "value": store.get(key)} for key in payload]
+
+    gateways = _capture_gateways()
+    if operation == "submit":
+        return CaptureService(store, gateways).submit(**payload)
+    if operation == "get":
+        return CaptureService(store, gateways).receipt(**payload)
+    if operation == "process":
+        import httpx
+
+        from core.capture_interpreter import WorkersAI
+        from core.capture_runtime import capture_service
+        from core.hub import HubClient
+
+        with httpx.Client(timeout=30, follow_redirects=False) as http:
+            hub = HubClient(os.environ["SOMA_HUB_URL"], os.environ["CAPTURE_SOMA_HUB_TOKEN"], http)
+            interpreter = WorkersAI(
+                http,
+                os.environ["CAPTURE_WORKERS_AI_ACCOUNT_ID"],
+                os.environ["CAPTURE_WORKERS_AI_TOKEN"],
+                os.environ["CAPTURE_WORKERS_AI_MODEL"],
+            )
+            authority = json.loads(os.environ["CAPTURE_SOMA_AUTHORITY"])
+            return capture_service(store, gateways, hub, interpreter, **authority).process(
+                **payload
+            )
     raise ValueError("Invalid receipt operator operation")
+
+
+@app.function(image=image, secrets=[modal.Secret.from_name(f"{APP_NAME}-capture-gateway")])
+@modal.fastapi_endpoint(method="POST", label=f"{APP_NAME}-media-capture")
+def media_capture_endpoint(payload: dict, authorization: Annotated[str | None, Header()] = None):
+    from core.capture_runtime import gateway_response
+
+    gateways = _capture_gateways()
+    if not gateways:
+        return JSONResponse({"error": "capture unavailable"}, status_code=503)
+    status, receipt = gateway_response(
+        gateways,
+        authorization,
+        payload,
+        capture_receipt_operator.remote,
+        lambda operation: capture_receipt_operator.spawn("process", operation),
+    )
+    return JSONResponse(receipt, status_code=status)

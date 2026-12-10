@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Daily ingestion of TMDB episodes, YouTube uploads and RSS/scraped articles into a soma hub"
 requires-python = ">=3.13"
 dependencies = [
+    "fastapi>=0.115",
     "feedparser>=6.0.12",
     "httpx>=0.28",
     "pydantic>=2.10",

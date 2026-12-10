@@ -537,8 +537,14 @@ hashes, explicit receipt namespaces, media categories and field allowlists.
 Revocation/current permissions are checked before reads and queued processing.
 Only a resolver's identity plus revision proof produces Saved. Interrupted
 primary writes reconcile complete requested values and explicit live tombstone
-metadata without mutation replay. This module does not configure or expose an
-HTTP endpoint by itself; no source change enables gateway or provider access.
+metadata without mutation replay. The Modal capture endpoint authenticates
+against the gateway token digest before handing the bound caller to the one
+serialized receipt worker. The worker and operator share the capture receipt
+volume. Capture jobs verify live scoped Soma authority before interpreting
+requests or reading back interrupted writes. CI projects the Media Center ENV
+into separate poller, capture-worker, and capture-gateway Modal secrets. The
+gateway gets only the gateway configuration, and the capture worker gets no
+poller credential. The existing Soma adapter remains the client entry point.
 
 `core.capture_write.save_media` uses the existing HubClient with exact projected
 identity reads, insert-only new rows and revision-guarded sparse patches. Existing
