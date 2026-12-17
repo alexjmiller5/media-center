@@ -161,7 +161,8 @@ def sync_youtube(hub: CachedHub, http: httpx.Client, key: str) -> dict:
     for c in channels:
         try:
             vids = youtube.uploads(
-                c["uploads_playlist_id"],
+                # A follow can create the row without it; UC... channels upload to UU...
+                c["uploads_playlist_id"] or "UU" + c["id"][2:],
                 key,
                 http,
                 known_ids=known if c.get("backfilled") else None,

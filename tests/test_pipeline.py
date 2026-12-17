@@ -408,6 +408,25 @@ def test_sync_youtube_skips_known_video_ids():
     assert out["videos"] == len(page["items"]) - 1
 
 
+def test_sync_youtube_derives_missing_uploads_playlist_from_channel_id():
+    page = fx("playlist_items.json")
+    page.pop("nextPageToken")
+    hub = FakeHub({"youtube_channels": [{"id": "UCnew", "backfilled": 0, "follow": 1}]})
+    requested = []
+
+    def handler(request):
+        if request.url.path.endswith("/playlistItems"):
+            requested.append(request.url.params["playlistId"])
+            return httpx.Response(200, json=page)
+        return httpx.Response(200, json=fx("videos_list.json"))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        out = pipeline.sync_youtube(hub, http, "KEY")
+    assert requested == ["UUnew"]
+    assert out["failed"] == 0
+    assert out["videos"] == len(page["items"])
+
+
 def test_sync_youtube_all_rejected_stays_unfilled_and_no_provenance():
     page = fx("playlist_items.json")
     last = {**page, "items": page["items"][:1]}
