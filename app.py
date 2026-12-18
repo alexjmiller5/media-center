@@ -70,12 +70,15 @@ def _run(*, scheduled: bool) -> dict:
         finally:
             save(hub.state)
 
+    incomplete = incomplete_stages(result, availability_expected=availability_expected)
     if scheduled and (url := settings.poller_healthcheck_url.get_secret_value()):
-        incomplete = incomplete_stages(result, availability_expected=availability_expected)
         if incomplete:
             print(f"Poller heartbeat withheld for {', '.join(incomplete)}")
         else:
             _ping_poller(url)
+    if incomplete:
+        # Every healthy item is saved by now; failing the call makes Modal send its failure email.
+        raise RuntimeError(f"Poller run incomplete: {', '.join(incomplete)}: {result}")
     return result
 
 

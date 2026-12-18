@@ -72,9 +72,18 @@ def transport(state, item_id, intercept, pushes, paths=None):
         body = json.loads(request.content)
         table = body["table"]
         path = request.url.path
-        assert path in ("/v1/rows/push", "/v1/rows/insert")
+        assert path in ("/v1/rows/push", "/v1/rows/insert", "/v1/rows/patch")
         if paths is not None:
             paths.append((path, table))
+        if path.endswith("patch"):
+            assert table == "youtube_channels" and set(body["values"]) == {"backfilled"}
+            row = next(r for r in state[table] if r["id"] == body["id"])
+            # hub_reads synthesizes hub_at, so only updated_at is checked here.
+            if row.get("updated_at") != body["expected_revision"]["updated_at"]:
+                return httpx.Response(409)
+            row.update(body["values"], updated_at=f"{row.get('updated_at')}+")
+            revision = {"updated_at": row["updated_at"], "hub_at": None}
+            return httpx.Response(200, json={"id": row["id"], "revision": revision})
         if path.endswith("push"):
             assert table == "youtube_channels" or (
                 table == "tv_episodes"

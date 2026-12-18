@@ -154,11 +154,22 @@ def sync_tv(hub: CachedHub, http: httpx.Client, key: str) -> dict:
 
 
 def sync_youtube(hub: CachedHub, http: httpx.Client, key: str) -> dict:
-    channels = hub.pull("youtube_channels", ["id", "uploads_playlist_id", "backfilled"])
+    channels = hub.pull(
+        "youtube_channels", ["id", "uploads_playlist_id", "backfilled", "updated_at", "hub_at"]
+    )
     known = {v["id"] for v in hub.pull("youtube_videos", ["id"], include_deleted=True)}
     new_ids = set()
     out = {"channels": len(channels), "videos": 0, "failed": 0, "rejected": 0}
     for c in channels:
+        revision = {"updated_at": c.get("updated_at"), "hub_at": c.get("hub_at")}
+
+        def mark(value):
+            # A patch, not a push: narrow grants cannot push to a table with a derived column.
+            nonlocal revision
+            revision = hub.patch("youtube_channels", c["id"], {"backfilled": value}, revision)[
+                "revision"
+            ]
+
         try:
             vids = youtube.uploads(
                 # A follow can create the row without it; UC... channels upload to UU...
@@ -173,23 +184,11 @@ def sync_youtube(hub: CachedHub, http: httpx.Client, key: str) -> dict:
             rows = youtube.video_rows(c["id"], vids, durs)
             if rows and c.get("backfilled"):
                 # Persist retry intent before any chunk can be partially accepted.
-                if _push(
-                    hub,
-                    "youtube_channels",
-                    [{"id": c["id"], "backfilled": 0, "updated_at": now_iso()}],
-                    out,
-                ):
-                    raise RuntimeError("could not mark channel for retry")
+                mark(0)
             added, rejected = _ingest(hub, "youtube_videos", rows, known, new_ids, out, "videos")
             if not rejected and (rows or not c.get("backfilled")):
                 # Only a fully accepted walk may enable the known-page boundary.
-                if _push(
-                    hub,
-                    "youtube_channels",
-                    [{"id": c["id"], "backfilled": 1, "updated_at": now_iso()}],
-                    out,
-                ):
-                    raise RuntimeError("could not mark channel backfilled")
+                mark(1)
             log.info(
                 "youtube_synced",
                 channel=c["id"],

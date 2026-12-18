@@ -118,7 +118,7 @@ def test_poll_pings_after_durable_commit_even_when_sources_have_no_new_outputs(p
         "stale-region",
     ],
 )
-def test_a_partial_poll_keeps_its_results_but_withholds_the_heartbeat(poller, condition):
+def test_a_partial_poll_keeps_its_results_withholds_the_heartbeat_and_fails(poller, condition):
     if condition == "missing-result":
         del poller.outcome.summary["feeds"]
     elif condition == "request-failed":
@@ -132,7 +132,9 @@ def test_a_partial_poll_keeps_its_results_but_withholds_the_heartbeat(poller, co
     elif condition == "stale-region":
         poller.outcome.availability = {"availability": True}
         poller.outcome.availability_summary["unsupported_regions"] = 1
-    assert poller.run().keys() >= poller.outcome.summary.keys()
+    # The run still fails as a whole, so Modal sends its failure email.
+    with pytest.raises(RuntimeError, match="Poller run incomplete"):
+        poller.run()
     assert "ping" not in poller.events
     assert poller.events[-1][0] == "commit"
 

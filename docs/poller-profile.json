@@ -41,6 +41,7 @@
       "tables:read:articles:feed_id",
       "tables:patch:tv_shows:feed_since",
       "tables:patch:feeds:feed_since",
+      "tables:patch:youtube_channels:backfilled",
       "tables:write:tv_episodes",
       "provenance:create:tv_episodes",
       "tables:write:youtube_videos",

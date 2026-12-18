@@ -332,7 +332,7 @@ def test_sync_youtube_paged_runs_recover_gaps_and_preserve_user_fields(backfille
         {**channel, "backfilled": 1, "updated_at": hub.tables["youtube_channels"][0]["updated_at"]}
     ]
     assert next(r for r in hub.tables["youtube_videos"] if r["id"] == watched["id"]) == watched
-    assert all(set(r) == {"id", "backfilled", "updated_at"} for r in hub.pushed["youtube_channels"])
+    assert all(set(r) == {"id", "backfilled"} for r in hub.pushed["youtube_channels"])
     assert pipeline.sync_youtube(hub, http, "KEY")["videos"] == 0
 
 
@@ -577,7 +577,7 @@ def test_run_daily_returns_all_three_sections(mocker):
 
 
 @pytest.mark.parametrize("backfilled", [0, 1])
-def test_sync_youtube_rejected_flag_push_is_logged(backfilled):
+def test_sync_youtube_refused_flag_patch_fails_the_channel(backfilled):
     page = fx("playlist_items.json")
     last = {**page, "items": page["items"][:1]}
     last.pop("nextPageToken", None)
@@ -590,37 +590,29 @@ def test_sync_youtube_rejected_flag_push_is_logged(backfilled):
             return httpx.Response(200, json=last)
         return httpx.Response(200, json=page)
 
-    def reject(table, row):
-        if table == "youtube_channels":
-            return {"id": row["id"], "col": "backfilled", "rule": "type", "message": "bad"}
-        return None
+    def refuse(*_):
+        request = httpx.Request("POST", "https://hub.test/v1/rows/patch")
+        raise httpx.HTTPStatusError(
+            "forbidden", request=request, response=httpx.Response(403, request=request)
+        )
 
     http = httpx.Client(transport=httpx.MockTransport(handler))
     hub = FakeHub(
         {
             "youtube_channels": [
-                {
-                    "id": "UCnew",
-                    "uploads_playlist_id": "UUnew",
-                    "backfilled": backfilled,
-                    "follow": 1,
-                }
+                {"id": "UCnew", "uploads_playlist_id": "UUnew", "backfilled": backfilled}
             ],
             "youtube_videos": [],
-        },
-        reject=reject,
+        }
     )
+    hub.patch = refuse
     with structlog.testing.capture_logs() as logs:
-        pipeline.sync_youtube(hub, http, "KEY")
-    warnings = [
-        log
-        for log in logs
-        if log["event"] == "rows_rejected" and log["table"] == "youtube_channels"
-    ]
-    assert len(warnings) == 1 and warnings[0]["n"] == 1
+        result = pipeline.sync_youtube(hub, http, "KEY")
+    assert result["failed"] == 1
+    assert [log["channel"] for log in logs if log["event"] == "youtube_failed"] == ["UCnew"]
+    assert hub.tables["youtube_channels"][0]["backfilled"] == backfilled
     if backfilled:
         assert not hub.tables["youtube_videos"]
-        assert "youtube_videos" not in hub.pushed
 
 
 def test_run_daily_isolates_a_failing_kind(mocker):
