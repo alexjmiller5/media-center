@@ -107,7 +107,7 @@ Instantiate `Settings()` inside functions, never at import time.
   preserved. Missing later pages and other failures remain errors.
 - **The poller writes source facts; never a derived column.** Anything the
   hub or a downstream consumer computes (e.g. `tv_shows.tmdb_status`,
-  `tv_shows.watch_providers`) is out of scope - this service only pushes the
+  `tv_shows.watch_provider_ids`) is out of scope - this service only pushes the
   columns it owns (episode/video/article rows) and never touches those.
 - **New items and provenance edges require `/v1/rows/insert`.** The hub
   atomically inserts absent IDs and preserves existing rows, including
