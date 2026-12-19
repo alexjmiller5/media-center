@@ -238,7 +238,11 @@ def test_tv_refreshes_source_facts_without_reinitializing_history_or_ownership()
 @pytest.mark.parametrize("backfilled", [0, 1])
 def test_refused_youtube_flags_appear_in_result(backfilled):
     hub = FakeHub(
-        {"youtube_channels": [{"id": "UC1", "uploads_playlist_id": "UU1", "backfilled": backfilled}]}
+        {
+            "youtube_channels": [
+                {"id": "UC1", "uploads_playlist_id": "UU1", "backfilled": backfilled}
+            ]
+        }
     )
     hub.patch = lambda *_: (_ for _ in ()).throw(RuntimeError("patch refused"))
     with http_for(

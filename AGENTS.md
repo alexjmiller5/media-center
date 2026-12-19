@@ -1,34 +1,14 @@
 # AGENTS.md
 
-Media Center: native iPhone and Mac clients plus a daily poller that ingests TV episodes (TMDB), YouTube
+Media Center: a daily poller that ingests TV episodes (TMDB), YouTube
 uploads (YouTube Data API) and articles (RSS, link scraping, public Bluesky
-and Chrome consumer feature updates) into a Soma hub. An optional poller stage
-reads registered public podcast RSS sources and stores dated release metadata
-separately from curated Podcast Library records. The stage is enabled by complete
-projected source and release reads plus the release-write grant. Follow changes use the source’s
-revision and UTC start boundary. The release binding grants read-only browsing
-and playback links without a listening-state mutation.
-The Python service runs on Modal as a single cron job.
-`packages/MediaKit` contains native client models, feed rules, scoped HTTP
-transport, canonical enrollment policy, bounded content cache and draft state.
-Device enrollment uses browser approval and a device-local Keychain credential.
-`apps/ios` and `apps/macos` are XcodeGen platform shells; `apps/Shared`
-contains SwiftUI navigation, enrollment, feed/library/history, direct capture,
-source follows and explicit consumption controls. Synthetic launch data is
-Debug-only and uses an isolated test directory. `--synthetic-startup --test-id <uuid>`
-seeds a nonsecret cached article and unsent draft, then runs real startup with an
-in-memory scoped enrollment transport held until the debug Allow/Deny buttons.
-It never opens Keychain or a network endpoint and refuses a missing/invalid UUID.
-Ordinary `--synthetic` remains the connected browsing fixture. The startup fixture
-provides one held refresh/release, stable `startup.fixture.*` readiness controls,
-and a bounded nonsecret `StartupReceipt.json` in its isolated test directory.
-Receipts use system uptime, query/visible counts and fixed lifecycle names;
-view-ready events describe SwiftUI callbacks, never GPU first-paint timing.
-The fixture's mark/count pairs exercise changed-window and quiet cursor reads.
-Debug controls occupy a top safe-area inset with vertically stacked buttons,
-so they reserve space above content and leave the iPhone tab bar unobstructed. Release clients obtain role
-bindings, catalog metadata and status choices through their scoped Soma
-consumer connection. They never hold poller or operator credentials.
+and Chrome consumer feature updates) into a Soma hub, plus a restricted media
+capture service. An optional poller stage reads registered public podcast RSS
+sources and stores dated release metadata separately from curated Podcast
+Library records. The stage is enabled by complete projected source and release
+reads plus the release-write grant. Follow changes use the source's revision and
+UTC start boundary. The Python service runs on Modal. There are no native
+clients; Iris and other Soma clients read the media tables.
 
 ## Architecture rule (the one that matters)
 
@@ -49,64 +29,6 @@ uv · pydantic-settings (env config) · httpx · structlog · pytest · ruff.
 Config comes from env vars only: Modal Secret in the cloud, `op run` locally.
 `.env.tpl` is the canonical secrets manifest (op:// refs, committed).
 Instantiate `Settings()` inside functions, never at import time.
-
-Native clients use Swift 6, SwiftUI, Foundation, Security/Keychain and
-JavaScriptCore, with no external Swift dependencies. Application Support
-holds bounded content pages, validated nonsecret connection snapshots and
-independent unsent drafts. Browser approval enrolls one revocable device
-credential; replacement devices enroll again. Consumer field edits use
-revision-checked sparse patches. Capture submission uses the Soma
-adapter and displays Saved only after its resolved saved receipt.
-Catalog-permitted notes, tags and consumption dates are edited through explicit
-revision-checked patches. Status-only and bulk finish actions preserve an existing
-consumption date, including null for unknown. The review offers keeping that date,
-explicitly choosing Unknown, or recording a chosen date; no completion action
-invents today without a date choice. Feed filters persist in device-local defaults, scoped
-to the validated connection. Opening media and dismissing a review never changes
-consumption state. The Drafts screen recovers locally preserved captures with
-stable request IDs and offers read-only receipt/current-value checks; it never
-replays them automatically. Full TV-show details are read independently from
-episode cards. Source feed starts use explicit conditional catalog edits and
-never change item consumption state. Catalog date-only values are Gregorian;
-calendar comparisons retain the device time zone. A revoked credential or changed enrollment profile on any
-read, edit or capture path clears visible content and cached pages while
-preserving unsent drafts for later validated recovery.
-Refresh checks the current consumer profile and reads Soma's scoped arrival
-mark/count pairs in parallel. First browse pages store a bounded checkpoint
-with the page, scoped to the credential and exact query. A quiet mark
-reuses the matching page. A moved mark reads a single projected, inclusive
-arrival page and merges changes, including edits and tombstones. An existing
-pagination cursor retains its original sort boundary. A forward release cutoff
-fetches only the newly eligible interval. Changed filters, backward time bounds,
-pagination overflow, unsupported projections, unavailable checkpoints
-and incomplete arrival replies use the bounded server query. A full reread
-at least daily covers hard purges outside the arrival boundary. Other complete
-reads use a short-lived in-memory memo. Mutations invalidate the current round.
-Success, error and cached fallback publication require the current refresh
-round and per-key request ticket. The content cache stores bounded query
-windows and no credentials.
-Refreshing the same view keeps visible cards until its first replacement page arrives.
-Filter application immediately narrows the existing cards, reuses complete source lists
-and replans only for query changes. Search, provider and offer filters run locally.
-The feed pager fetches up to four independent heads concurrently and retains global
-ordering. Next-episode lookups also run in batches of up to four per refresh,
-applying the results in feed order. Failed refreshes show the incomplete state.
-Mac lists support native keyboard selection. Explicit Save/Unsave on selected
-items applies independent revision-checked patches and reports each rejected
-item; it never changes consumption or source follows. Unconfigured media types
-remain visibly unavailable in filters.
-Streaming uses optional runtime `availability` bindings for regions, providers,
-snapshots and offers. The `media-center-streaming` device profile exposes only
-projected reads and the country's `requestedAt` patch. Explicit country selection
-requests daily coverage; ordinary reads and filter changes never submit that patch.
-Country/provider/offer preferences persist locally without changing watch state.
-The client reads the newest complete successful snapshot for the exact title and
-country, retaining it with an uncertain indicator after a later error/missing-region
-observation. Staging never enters filters. Missing observations remain unknown;
-empty successful offer sets mean no returned subscription/rent/buy offers. Detail
-views show observation time, 24-hour staleness, the TMDB watch link and JustWatch
-attribution. Existing connections without availability bindings keep working.
-There is no analytics SDK or mobile notification permission.
 
 ### Env vars
 
@@ -280,16 +202,13 @@ not a script catalog; one-offs go in `scripts/` and run directly.
 
 | Command | Purpose |
 |---|---|
-| `just gen` | XcodeGen for `apps/ios` and `apps/macos` |
-| `just test` | pytest + MediaKit `swift test`; `just test ios` / `just test macos` run that app's synthetic XCUITests |
-| `just check` / `just fmt` | ruff, signing/workflow script tests, unsigned iPhone Simulator and Mac builds / ruff fix |
-| `just run [ios\|macos\|poller] [args]` | Debug app on a simulator or the Mac (`--synthetic --test-id <uuid>` for isolated fixtures), or one ingestion on Modal |
-| `just install <ipa>` / `just ota <ipa>` | Install a verified Ad Hoc IPA on `IOS_DEVICE_ID` (optionally via `IOS_INSTALL_HOST`) / add it to the machine's shared tailnet install page (`https://<tailnet name>/install/`) |
+| `just test` | pytest |
+| `just check` / `just fmt` | ruff / ruff fix |
+| `just run` | one ingestion on Modal |
 | `just logs` / `just sync-secrets` / `just deploy` | Poller logs / push `.env.tpl` into Modal / fallback poller deploy |
 
-`run poller` and `logs` call bare `modal` so the installed authentication wrapper
-is used; `uv run modal` bypasses it. Derived data defaults to
-`~/Library/Developer/Xcode/DerivedData/MediaCenter` (`IOS_DERIVED_DATA`).
+`run` and `logs` call bare `modal` so the installed authentication wrapper
+is used; `uv run modal` bypasses it.
 
 ## TDD
 
@@ -373,139 +292,6 @@ mint one dedicated CI token pair. Open its stderr URL in the configured
 remote browser session and approve the displayed code. Both verified fields
 are saved together in the project vault through JSON stdin; no plaintext
 credential cache is written. Individual Modal field minting is refused.
-
-## YouTube offline playback
-
-No producer writes the `youtube_videos.offline_*` columns; they are deprecated
-in the Soma catalog, so the controls below stay hidden on real data.
-
-Native playback: `packages/MediaKit/Sources/MediaKit/OfflineVideo.swift` parses
-`offline_file` (only content-addressed `youtube/<id>/<sha256>` parts of that
-video), and `OfflineVideoCache` (behind `OfflineVideoStore`) downloads each part
-through `HubClient.downloadFile` (`files:read:youtube/`), verifies size and
-SHA-256, and joins them into `Application Support/MediaCenter/Offline`.
-`apps/Shared/OfflineVideoView.swift` shows Download / Play offline on a YouTube
-detail when the connection binds the `offlineFile` role to a `json` column. The
-`media-center` enrollment profile must carry `tables:read`/`catalog:read` for
-`youtube_videos.offline_file`, `files:read:youtube/` and the `offlineFile`
-binding before release clients see it; until then the controls stay hidden.
-Debug synthetic data publishes one offline part; the UI test
-`testOfflineCopyDownloadsThenPlaysWithoutWriting` covers the flow.
-
-## Native delivery
-
-- iPhone: manual `build-ios.yml` (workflow_dispatch, public age recipient input).
-  It downloads the app's `IOS_APP_ADHOC` profile by repository variable
-  `IOS_PROVISIONING_PROFILE_ID` through the App Store Connect API, checks the
-  `IOS_DEVICE_ID` ENV field against it, signs in a temporary keychain
-  (`scripts/sign-ios.py`), verifies the run-stamped build and uploads only the
-  age-encrypted IPA for one day. Install with `just install` or `just ota`.
-- Mac: `release-macos.yml` runs only for stable `vX.Y.Z` tags. It downloads the
-  app-owned `MAC_APP_DIRECT` profile (`MACOS_PROVISIONING_PROFILE_ID`), archives
-  a universal Release with `Signing/MediaCenter.entitlements` (application
-  identifier for the Data Protection Keychain; Debug/test builds stay ad hoc and
-  omit it), exports with Developer ID and verifies both architectures
-  (`scripts/verify-macos-signing.py`). The Keychain gate
-  (`scripts/test-macos-keychain.sh`) then signs `scripts/keychain-probe`, which
-  links the production `KeychainCredentialStore`, with the app's Info.plist,
-  profile and entitlements and requires a Data Protection Keychain
-  create/read/update/delete. The `submit` job uploads to the notary once
-  (`--no-wait`) and keeps the ZIP plus a provenance receipt as an artifact; the
-  `release` job only waits, staples, verifies (strict codesign, Gatekeeper) and
-  publishes the zip plus `SHA256SUMS`. After a notary timeout, rerun only the
-  failed `release` job; never rebuild or resubmit. The optional `cask` job runs
-  when `HOMEBREW_TAP_REPOSITORY` is set and pushes via checkout credentials,
-  never a token URL. The signing job restores the runner's keychain search list
-  in an `always()` step. Native CI compiles the probe on every native change.
-- Signing CI reads the documented shared Apple Signing vault exception (P12s,
-  ASC key, tap token) through the project CI service account; the apps never
-  receive these credentials. CI never creates certificates or profiles.
-- `flake.nix` exports `packages.<darwin>.media-center` (the published zip,
-  unmodified), `darwinModules.default` (the primary install:
-  `programs.media-center.enable` puts the app in `/Applications/Nix Apps` and
-  refuses a duplicate `media-center` cask) and `homeModules.default`.
-  `nix/package.nix` pins the latest release's version and hash; `nix flake
-  check` runs `nix/checks.nix` (module evaluation and byte-for-byte bundle
-  preservation, symlinks and executables included).
-- Ordinary changes never bump `MARKETING_VERSION` or push a release tag.
-
-## Native domain library
-
-`packages/MediaKit` is a dependency-free Swift package for iOS 17+ and macOS 14+.
-It uses compound media identity, runtime record/source bindings and runtime
-consumption-state mappings. Filter preferences never mutate catalog records.
-Run `swift test --package-path packages/MediaKit --jobs 2` with a private
-`--scratch-path` outside cloud-synced folders. Tests contain only synthetic data.
-Cross-service capture and poller-grant checks and their explicit dependency paths
-are documented in `tests/contracts/README.md`; they run entirely against temporary
-synthetic state.
-
-Native policy and codecs are generated from a pinned Soma revision with
-`bun scripts/build-enrollment-policy.ts <soma-checkout>`. Add `--check` to
-verify reproducibility; do not edit files under `Generated/` or the policy JS.
-The JSC adapter calls canonical policy without importing replica or SQL code.
-Enrollment accepts up to 512 distinct grants with exact profile receipt, scope
-grammar and dependency checks; the count ceiling grants no additional authority.
-Content cache is bounded to 50 pages/50 MiB, partitioned by endpoint, profile
-revision and credential fingerprint. Drafts live separately, keyed by endpoint
-and enrollment profile so they survive revision changes and re-enrollment; they
-are never automatically submitted or erased on disconnect. A confirmed edit or
-saved capture removes its draft; conflicting, uncertain or refused ones stay. Write receipts and readback
-control success; uncertain or conflicting patches cannot be silently replayed.
-Enrollment uses the `media-center` service profile and configuration namespace.
-Installation-specific table/field/status mappings and duration units come from
-that profile. Canonical policy rejects broad grants, and native binding checks
-reject grants to unrelated fields. A field role this client does not read is
-skipped (forward compatibility): its column may carry read grants, never patch
-grants, and the roles it reads keep their exact scope and type checks. An unknown
-media kind still fails validation. The optional `seriesStatus` role (text or
-select, TMDB production values) feeds `TVProgress.seriesLabel`, the TV show
-card/detail label; `.youtubeVideo` `imageURL` thumbnails draw 16:9, other
-artwork square. Status mappings must equal the catalog's
-status options exactly. Book and podcast-episode bindings are Library-only,
-require projected table and catalog reads, and do not require a saved role.
-Enrollment refuses patches on Library-only tables except for the five
-mapped consumption date, note, saved, status and tags grants on an unaliased
-Podcast table in the existing `media-center`, `media-center-streaming` and
-`media-center-streaming-stills` profiles. Podcast actions remain read-only
-in those clients. Successor profiles require projected reads for both
-Library-only kinds. Library kind changes replan its paged queries. Opening a
-Library-only link leaves consumption untouched.
-The connection-scoped Frequently Watched preset overlays only the Feed source
-filter. Clearing it restores the manual source selection without changing follows
-or offline downloads.
-Reconnect checks the stored exact scope set and profile revision. One device credential is active per installation: a new
-enrollment revokes earlier ones, and a credential that can no longer connect is
-revoked (or dropped once the service answers 401). A failed read during a session
-switches to cached pages; the next successful read on the validated session ends
-the outage, while snapshot browsing revalidates through "Try again". Cancelled
-reads never count as outages. Cancelled or expired candidates remain in Keychain only
-for revocation retries until the hub confirms revocation; they cannot connect. A
-never-approved candidate (revocation answers 401) is kept silently for late-approval
-cleanup; only unconfirmed revocations are reported, with their reason (`cleanupDetail`).
-Revocation requests run in their own task, so SwiftUI cancelling the polling task on a
-state change cannot abandon them; a cancelled poll is retried and a cancelled launch
-restore (the Mac window closed) keeps its credential, neither is a refusal, and
-attaching a new connection likewise runs outside that task. A refused enrollment or
-reconnect records `failure` (failing step plus reason, never a credential), logs it
-through os_log (subsystem `MediaKit`, category `enrollment`) and shows it under the
-error. Source bindings carry no consumption state, so the service may omit `statuses`.
-Launch hydrates matching nonsecret connection snapshots and previously viewed cached
-pages before cleanup/session network requests, read-only with no draft recovery.
-Validated promotion preserves the same library and visible connection while refreshing;
-refused validation clears matching content pages and snapshots while retaining drafts.
-The initial root shows loading until secure restore decides between library and enrollment.
-Model integration tests compile the actual shared app model through a source symlink
-in the MediaKit test target; no model copy or native app build is needed.
-
-Ordinary check workflows run on main pushes and pull requests, with superseded runs canceled. Long UI and accessibility suites run only through manual workflow dispatch.
-
-## Install page icons
-
-The shared OTA install publisher embeds one composed phone-and-download SVG
-master and its opaque 180/192/512-pixel home-screen renders. Icon links use
-the configured install base URL; verify routes and install links with
-`python3 -B scripts/ota_install_test.py`. The publisher stays self-contained.
 
 ## Restricted capture receipt engine
 

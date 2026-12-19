@@ -1,90 +1,17 @@
 # Media Center
 
-Native iPhone and Mac apps combine saved articles, videos and next TV episodes
-in one feed. A daily poller ingests TV episodes (TMDB), YouTube uploads (YouTube
-Data API) and articles (RSS, generic link scraping, public Bluesky and Chrome
-consumer feature updates) into Soma.
-The poller runs on [Modal](https://modal.com) as a single daily cron job.
-
-## Native clients
-
-The apps require iOS 17+ or macOS 14+. They use the supported Soma API;
-Iris is another client of that service, not their backend.
-
-Enter your Soma HTTPS address, open browser approval, and verify the
-device code. Leave the enrollment profile blank to use `media-center-streaming`,
-or enter the profile ID supplied by your Soma operator. Each device enrolls its own scoped credential in Keychain.
-The service operator configures the `media-center` enrollment profile,
-runtime media field/status bindings, catalog metadata and capture adapter.
-An unavailable or changed profile requires validated enrollment; clients
-never need provider identifiers, operator tokens or poller credentials.
-Replacement devices enroll again. Disconnect revokes that device's access.
-
-- Feed combines explicit saves, Priority/In Progress and releases from followed
-  sources after their activation date. Older catalog items remain saveable.
-- Library and History expose catalog records through runtime filters. A new
-  item's Not Started status does not mean it was saved.
-- Save, follow and consumption are separate actions. Opening an original link,
-  returning or dismissing the review never records consumption.
-- TV cards show the next aired regular episode. Season changes require an exact
-  preview and show individual receipts, including partial failures.
-- When the service provides a show's production status, finished shows say
-  whether a new season is coming or the show ended or was canceled.
-- Add waits for a resolved saved receipt. Offline input and unconfirmed changes
-  remain device-local drafts; nothing retries automatically.
-- Already-viewed pages support bounded offline browsing. Filter preferences stay
-  on each device; shared saves, follows and consumption live in Soma.
-
-No analytics or mobile notifications are included.
-
-## Install
-
-**Mac.** Signed, notarized releases are published as GitHub release assets.
-Install with Nix: add this repository as a flake input, import
-`inputs.media-center.darwinModules.default` in nix-darwin and set
-`programs.media-center.enable = true;`. The app appears as
-`/Applications/Nix Apps/MediaCenter.app`, byte-for-byte the published bundle.
-(`homeModules.default` offers the same option for home-manager alone, and
-`brew install --cask <tap-owner>/tap/media-center` works where a tap is
-published; enable only one of them.) Open Media Center, enter your Soma HTTPS
-address and approve the device in the browser.
-
-**iPhone.** Personal builds are Ad Hoc: the phone must be registered in the
-signing team and included in the app's Ad Hoc profile. The manual
-**Build iOS Ad Hoc** workflow archives, signs and verifies the app, then
-uploads only an age-encrypted IPA for one day. Keep the private age identity
-local and pass only its public recipient:
-
-```sh
-umask 077; dir=$(mktemp -d)
-age-keygen -o "$dir/identity.txt"
-gh workflow run build-ios.yml --ref main -f artifact_recipient="$(age-keygen -y "$dir/identity.txt")"
-gh run watch <run-id> --exit-status
-gh run download <run-id> -D "$dir"
-age --decrypt -i "$dir/identity.txt" -o "$dir/MediaCenter.ipa" "$dir"/ios-ad-hoc-*/App.ipa.age
-IOS_DEVICE_ID=<udid> just install "$dir/MediaCenter.ipa"   # paired Mac, same network
-just ota "$dir/MediaCenter.ipa"                            # or: tailnet install link
-```
-
-`IOS_INSTALL_HOST=<ssh host>` installs through the Mac the phone is paired to.
-Delete `$dir` after installation. Each device then enrolls on first launch.
+A daily poller ingests TV episodes (TMDB), YouTube uploads (YouTube Data API)
+and articles (RSS, generic link scraping, public Bluesky and Chrome consumer
+feature updates) into Soma, where any Soma client (such as Iris) can browse
+them. The poller runs on [Modal](https://modal.com) as a single daily cron job.
 
 ## Development
 
 ```bash
-just gen          # XcodeGen projects for apps/ios and apps/macos
-just test         # poller pytest + MediaKit model tests
-just test ios     # synthetic iPhone XCUITests (IOS_TEST_DESTINATION selects the simulator)
-just test macos   # synthetic Mac XCUITests
-just check        # ruff, workflow/signing script tests, unsigned iPhone and Mac builds
-just run ios --synthetic --test-id "$(uuidgen)"   # Debug app with isolated synthetic data
+just test         # pytest
+just check        # ruff
+just run          # one ingestion on Modal
 ```
-
-Keep derived data outside cloud-synced folders (`IOS_DERIVED_DATA`).
-Native CI runs the model tests, the signing/release helper tests, both platform
-builds and synthetic UI interactions, including largest Dynamic Type iPhone layouts. Fixtures never enroll a personal device. The
-generated canonical enrollment policy is checked against its pinned Soma
-revision; see [service contracts](tests/contracts/README.md).
 
 ## Daily ingestion
 
@@ -172,20 +99,17 @@ being polled for future uploads.
 app.py            Modal shim - image, secrets, cron schedule
 src/core/         business logic (plain Python, portable)
 tests/            pytest
-packages/MediaKit shared native model, transport and enrollment policy
-apps/             iPhone/Mac shells, shared SwiftUI and synthetic UI tests
-nix/              signed Mac release package, nix-darwin/home-manager modules, flake checks
 .env.tpl          secrets manifest (1Password op:// refs, committed)
-justfile          gen / test / check / fmt / run / install / ota / logs / sync-secrets / deploy
+justfile          test / check / fmt / run / logs / sync-secrets / deploy
 ```
 
 ## Commands
 
-See AGENTS.md. `just run poller` performs one ingestion on Modal.
+See AGENTS.md. `just run` performs one ingestion on Modal.
 
 Poller releases use the GitHub deploy workflow on a main-branch service change or an
 approved manual dispatch. Verify the workflow SHA and successful completion;
-`[skip ci]` suppresses push deployment. Native and documentation changes do
+`[skip ci]` suppresses push deployment. Documentation changes do
 not trigger poller deployment.
 
 ## Manual setup
@@ -199,24 +123,6 @@ The poller's Soma credential is its own: add the profile in
 `soma login --profile media-center-poller-v2 --name "Media Center poller" --start pending.json`,
 approve the printed link, then pipe `soma login --claim pending.json --wait`
 into the project ENV item's `SOMA_HUB_TOKEN`.
-
-Signing CI reads shared Apple signing material, so the project CI service
-account needs read access to that signing vault as well as the project vault
-(service-account grants are fixed at creation). Native signing also needs:
-
-- repository variables `IOS_PROVISIONING_PROFILE_ID` (App Store Connect ID of
-  the app's active `IOS_APP_ADHOC` profile), `MACOS_PROVISIONING_PROFILE_ID`
-  (its `MAC_APP_DIRECT` profile, which backs the Mac Data Protection Keychain)
-  and `HOMEBREW_TAP_REPOSITORY` (`owner/repo` of the cask tap);
-- an `IOS_DEVICE_ID` field in the project ENV item for the phone the Ad Hoc
-  workflow verifies against.
-
-A Mac release is an approved `vX.Y.Z` tag push: CI signs with Developer ID,
-proves the signed identity reaches the Data Protection Keychain, notarizes,
-publishes the zip and `SHA256SUMS`, then updates the cask when a tap is set.
-If notarization times out, rerun only the failed `release` job. After it
-succeeds, set `version` and `hash` in `nix/package.nix` to the published asset
-and run `nix flake check` (module evaluation and bundle preservation).
 
 Put `SOMA_HUB_URL`, `TMDB_API_KEY` and `YOUTUBE_API_KEY` in the project's
 `<Project> ENV` item beside the poller's `SOMA_HUB_TOKEN` (enrolled as above).
@@ -262,13 +168,10 @@ preserve omitted columns.
 Channel flag writes contain only `id`, `backfilled` and `updated_at`; they
 never echo the required user-owned `follow` field.
 
-`just ota` adds the verified IPA to the machine’s shared page at `https://<tailnet name>/install/` and returns immediately. Every app is listed together; a newer build replaces its app’s entry and entries expire after 48 hours. Open the page in Safari on the phone with Tailscale connected and tap Install.
 
 ## Streaming availability
 
-Connect using the `media-center-streaming` enrollment profile to enable the optional
-streaming catalog. Existing `media-center` connections remain valid; reconnect to
-the streaming profile after installing an updated client to request its read access.
+The `media-center-streaming` enrollment profile exposes the optional streaming catalog to Soma clients.
 The operator supplies installation-specific bindings and narrow grants through
 Soma's supported profile configuration. A client only needs the usual Soma URL
 and its own browser-approved device credential.
