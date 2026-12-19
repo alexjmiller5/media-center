@@ -1,6 +1,7 @@
 { config, lib, pkgs, ... }:
 let cfg = config.programs.media-center;
 in {
+  imports = [ ./manual-steps.nix ];
   options.programs.media-center = {
     enable = lib.mkEnableOption "the Media Center macOS app";
     package = lib.mkOption {
