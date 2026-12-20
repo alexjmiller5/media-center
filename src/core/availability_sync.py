@@ -368,8 +368,12 @@ def refresh(hub, http, key, config, state, *, stamp=None):
         f = b["fields"]
         kind = "movie" if role == "movie" else "tv"
         for row in state["rows"][b["table"]].values():
+            # Every live show is covered so its providers reach watch_providers;
+            # movies stay limited to saved titles.
             if row.get(f["deletedAt"]) or not (
-                row.get(f["saved"]) or (f.get("follow") and row.get(f["follow"]))
+                role == "tvShow"
+                or row.get(f["saved"])
+                or (f.get("follow") and row.get(f["follow"]))
             ):
                 continue
             due = []

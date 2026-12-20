@@ -173,7 +173,7 @@ def test_error_attempt_preserves_existing_success_and_all_user_tables():
     assert set(hub.tables) == {"snapshots", "suppliers", "offers", "provenance"}
 
 
-def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
+def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe():
     import httpx
     from core.hub import HubClient
     from fakehub import hub_reads
@@ -187,7 +187,10 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
                 {"id": "GB", "label": "Withdrawn", "requested": "2026-12-01T00:00:00.000Z"},
             ],
             "films": [{"id": "123", "queued": 1}, {"id": "456", "queued": 0}],
-            "series": [],
+            "series": [
+                {"id": "77", "queued": 0, "tracked": 0},
+                {"id": "78", "queued": 0, "tracked": 0, "deleted_at": "2026-11-01T00:00:00.000Z"},
+            ],
         }
     )
     reads = hub_reads(state.tables)
@@ -216,6 +219,11 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
                 200,
                 content=b'{"results":[{"iso_3166_1":"US","english_name":"Country"},{"iso_3166_1":"CA","english_name":"Other"}]}',
             )
+        if request.url.path == "/3/tv/77/watch/providers":
+            return httpx.Response(
+                200,
+                content=b'{"id":77,"results":{"US":{"link":"https://www.themoviedb.org/tv/77/watch","flatrate":[{"provider_id":9,"provider_name":"Other","display_priority":0}]}}}',
+            )
         assert request.url.path == "/3/movie/123/watch/providers"
         return httpx.Response(
             200,
@@ -236,9 +244,10 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
     out = availability_sync.refresh(
         hub, http, "dummy", config, cache, stamp="2026-12-02T12:00:00.000Z"
     )
-    assert out["ready"] == 1 and out["failed"] == 0
+    assert out["ready"] == 2 and out["failed"] == 0
     assert out["unsupported_regions"] == 1
-    assert len(state.tables["snapshots"]) == 1
+    assert len(state.tables["snapshots"]) == 2
+    assert "/3/tv/78/watch/providers" not in seen
     assert state.tables["snapshots"][0]["country"] == "US"
     assert state.tables["countries"][0]["requested"] == "2026-12-01T00:00:00.000Z"
     assert originals and any(b'"id":123' in body for body in originals.values())
@@ -247,9 +256,9 @@ def test_daily_refresh_is_country_requested_saved_only_and_retry_safe():
     out = availability_sync.refresh(
         hub, http, "dummy", config, cache, stamp="2026-12-02T13:00:00.000Z"
     )
-    assert out["ready"] == 0 and out["skipped"] == 1
+    assert out["ready"] == 0 and out["skipped"] == 2
     assert state.tables["snapshots"] == before
-    assert not any("/movie/" in path for path in seen)
+    assert not any("/movie/" in path or "/tv/" in path for path in seen)
 
 
 def test_missing_country_observation_keeps_its_retained_source_evidence():

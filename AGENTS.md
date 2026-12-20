@@ -49,7 +49,7 @@ Instantiate `Settings()` inside functions, never at import time.
 | `core/table_pull.py` | Soma's incremental table-pull helper, vendored verbatim - update by re-copying from the soma repo, never edit |
 | `core/tmdb.py` | TMDB show/season lookups -> `tv_episodes` rows |
 | `core/availability.py` | Strict country-specific TMDB Subscription/Rent/Buy response parser; malformed results fail instead of becoming empty availability |
-| `core/availability_sync.py` | Runtime-bound country catalog and saved/followed-title refresh, retained source originals, complete offer readback and sealed Ready publication |
+| `core/availability_sync.py` | Runtime-bound country catalog and refresh of saved movies and every live show, retained source originals, complete offer readback and sealed Ready publication |
 | `core/youtube.py` | Uploads-playlist paging, video durations, channel resolution -> `youtube_videos` rows |
 | `core/feeds.py` | RSS, link scraping, Bluesky and Chrome dispatch -> `articles` rows |
 | `core/bluesky.py` | Public author-feed pagination, DID-based post IDs and original content |
