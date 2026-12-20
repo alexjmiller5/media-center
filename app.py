@@ -66,6 +66,14 @@ def _run(*, scheduled: bool) -> dict:
                     client, http, settings.tmdb_api_key, config, availability_state
                 )
         except Exception as error:
+            from core.pipeline import _log_failure
+
+            # Availability calls only TMDB and the hub: host+path is safe to log
+            # (feed URLs elsewhere are not); query strings can carry keys.
+            target = {}
+            if isinstance(error, httpx.HTTPStatusError):
+                target["http_target"] = error.request.url.host + error.request.url.path
+            _log_failure("kind_failed", error, kind="availability", **target)
             result["availability"] = {"failed": 1, "error": type(error).__name__}
         finally:
             save(hub.state)
