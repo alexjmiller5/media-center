@@ -10,6 +10,7 @@ Provenance edges use the same insert-only contract as new items.
 import gzip
 import json
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +21,9 @@ from core.table_pull import pull_tables
 VERSION = "0.2"
 ASSERTED_BY = "script:media-center"
 STATE_VERSION = 1
+# Idempotent reads retried when D1 sheds load (hub 503 + Retry-After); writes never replay.
+READ_ROUTES = {"/v1/rows/query", "/v1/rows/pull"}
+OVERLOAD_RETRIES = 5
 SLICE_PAGE = 5000  # the hub's per-request row ceiling for batched pulls
 # Every column a poller read uses, per table (the helper adds id, hub_at, deleted_at).
 READS = {
@@ -54,7 +58,11 @@ class HubClient:
         }
 
     def post(self, route: str, body: dict) -> dict:
-        resp = self._http.post(f"{self.url}{route}", json=body, headers=self._headers)
+        for attempt in range(OVERLOAD_RETRIES + 1):
+            resp = self._http.post(f"{self.url}{route}", json=body, headers=self._headers)
+            if resp.status_code != 503 or route not in READ_ROUTES or attempt == OVERLOAD_RETRIES:
+                break
+            time.sleep(min(int(resp.headers.get("retry-after", "10")), 60))
         resp.raise_for_status()
         return resp.json()
 

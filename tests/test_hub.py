@@ -143,3 +143,36 @@ def test_podcast_ingestion_requires_all_projected_reads_and_release_write():
     assert client.podcast_ingestion_enabled()
     scopes.remove("tables:read:podcast_releases:published_at")
     assert not client.podcast_ingestion_enabled()
+
+
+def test_read_queries_back_off_on_hub_overload(mocker):
+    sleep = mocker.patch("core.hub.time.sleep")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) < 3:
+            return httpx.Response(
+                503, headers={"retry-after": "10"}, json={"error": "hub overloaded"}
+            )
+        return httpx.Response(200, json={"rows": []})
+
+    assert make_client(handler).post("/v1/rows/query", {"table": "t"}) == {"rows": []}
+    assert len(calls) == 3 and [c.args[0] for c in sleep.call_args_list] == [10, 10]
+
+
+def test_writes_and_persistent_overload_still_raise(mocker):
+    mocker.patch("core.hub.time.sleep")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(503, headers={"retry-after": "1"}, json={"error": "hub overloaded"})
+
+    client = make_client(handler)
+    with pytest.raises(httpx.HTTPStatusError):
+        client.post("/v1/rows/push", {})
+    assert calls == ["/v1/rows/push"]
+    with pytest.raises(httpx.HTTPStatusError):
+        client.post("/v1/rows/query", {})
+    assert calls.count("/v1/rows/query") == 6
