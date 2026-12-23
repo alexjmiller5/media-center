@@ -186,6 +186,13 @@ def sync_youtube(hub: CachedHub, http: httpx.Client, key: str) -> dict:
                 # Persist retry intent before any chunk can be partially accepted.
                 mark(0)
             added, rejected = _ingest(hub, "youtube_videos", rows, known, new_ids, out, "videos")
+            if added:
+                # Soma's youtube_video_ids reverse link moved the channel's hub_at: re-read it.
+                revision = next(
+                    {"updated_at": r["updated_at"], "hub_at": r["hub_at"]}
+                    for r in hub.pull("youtube_channels", ["id", "updated_at", "hub_at"])
+                    if r["id"] == c["id"]
+                )
             if not rejected and (rows or not c.get("backfilled")):
                 # Only a fully accepted walk may enable the known-page boundary.
                 mark(1)

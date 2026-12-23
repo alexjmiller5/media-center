@@ -287,6 +287,9 @@ class CachedHub:
 
     def insert(self, table: str, rows: list[dict]) -> dict:
         self._fresh.discard(table)
+        if table == "youtube_videos":
+            # A new video changes its channel row through soma's youtube_video_ids reverse link.
+            self._fresh.discard("youtube_channels")
         result = self._hub.insert(table, rows)
         if table == "provenance":
             stored = set(result["inserted"]) | set(result["existing"])

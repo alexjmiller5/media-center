@@ -949,3 +949,31 @@ def test_podcast_sync_caps_initial_import_and_only_updates_release_metadata():
     with http_for([]) as http:
         assert pipeline.sync_podcasts(hub, http)["failed"] == 1
     assert len(hub.tables["podcast_releases"]) == 11
+
+
+@pytest.mark.parametrize("backfilled", [0, 1])
+def test_sync_youtube_marks_channel_after_videos_bump_its_hub_at(backfilled):
+    # Soma's youtube_video_ids reverse link moves the channel's hub_at on every video insert.
+    page = fx("playlist_items.json")
+    page.pop("nextPageToken")
+    hub = FakeHub(
+        {
+            "youtube_channels": [
+                {"id": "UCnew", "uploads_playlist_id": "UUnew", "backfilled": backfilled}
+            ]
+        }
+    )
+    insert = hub.insert
+
+    def linked_insert(table, rows):
+        result = insert(table, rows)
+        if table == "youtube_videos" and result["inserted"]:
+            hub.tables["youtube_channels"][0]["hub_at"] = "2026-12-23T09:41:53.778Z"
+        return result
+
+    hub.insert = linked_insert
+    with http_for([("/playlistItems", page), ("/videos", fx("videos_list.json"))]) as http:
+        out = pipeline.sync_youtube(hub, http, "KEY")
+    assert out["failed"] == 0
+    assert out["videos"] > 0
+    assert hub.tables["youtube_channels"][0]["backfilled"] == 1
