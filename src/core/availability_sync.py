@@ -287,6 +287,7 @@ def refresh(hub, http, key, config, state, *, stamp=None):
     """Daily requested-country coverage. Cache only source catalogs, never snapshot history."""
     import re
     from core import availability
+    from core.pipeline import _log_failure
     from core.table_pull import pull_tables
 
     stamp = stamp or now_iso()
@@ -407,8 +408,9 @@ def refresh(hub, http, key, config, state, *, stamp=None):
             try:
                 raw, data = availability.document(http, kind, row["id"], key)
                 archive = _retain(hub, prefix, f"{kind}/{row['id']}/{stamp[:10]}", raw)
-            except Exception:
-                pass  # Publish an error observation; never replace a prior successful snapshot.
+            except Exception as exc:
+                # Publish an error observation; never replace a prior successful snapshot.
+                _log_failure("availability_source_failed", exc, kind=kind, item=row["id"])
             for region in due:
                 try:
                     normalized = (
@@ -416,14 +418,21 @@ def refresh(hub, http, key, config, state, *, stamp=None):
                         if data is not None and archive is not None
                         else {"result": "Error", "source_url": None, "providers": [], "offers": []}
                     )
-                    publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
+                    try:
+                        publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
+                    except Exception as exc:
+                        # A replay resumes the same staged snapshot, so one retry absorbs a
+                        # transient hub failure instead of failing the whole run.
+                        _log_failure("availability_publish_retried", exc, kind=kind, item=row["id"])
+                        publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
                     out[
                         {"Ready": "ready", "Region Missing": "region_missing", "Error": "failed"}[
                             normalized["result"]
                         ]
                     ] += 1
-                except Exception:
+                except Exception as exc:
                     out["failed"] += 1
+                    _log_failure("availability_publish_failed", exc, kind=kind, item=row["id"])
                     try:
                         publish(
                             hub,

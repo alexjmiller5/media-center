@@ -173,7 +173,8 @@ def test_error_attempt_preserves_existing_success_and_all_user_tables():
     assert set(hub.tables) == {"snapshots", "suppliers", "offers", "provenance"}
 
 
-def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe():
+@pytest.mark.parametrize("flaky", [False, True])
+def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky):
     import httpx
     from core.hub import HubClient
     from fakehub import hub_reads
@@ -196,6 +197,7 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe():
     reads = hub_reads(state.tables)
     seen = []
     originals = {}
+    failed_once = set()
 
     def handle(request):
         if request.url.host == "hub.example":
@@ -211,6 +213,10 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe():
             if request.url.path == "/v1/rows/push":
                 return httpx.Response(200, json=state.push(body["table"], body["rows"]))
             if request.url.path == "/v1/rows/insert":
+                if flaky and body["table"] == "offers" and body["table"] not in failed_once:
+                    # One transient hub failure mid-publication: the item is retried, not failed.
+                    failed_once.add(body["table"])
+                    return httpx.Response(503, json={"error": "hub overloaded"})
                 return httpx.Response(200, json=state.insert(body["table"], body["rows"]))
             return httpx.Response(200, json=state.post(request.url.path, body))
         seen.append(request.url.path)
