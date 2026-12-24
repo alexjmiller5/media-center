@@ -208,6 +208,10 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky,
             if request.method == "PUT":
                 originals[request.url.path] = request.content
                 return httpx.Response(200, json={"ok": True})
+            if flaky and request.url.path == "/v1/rows/query" and "query" not in failed_once:
+                # The hub answers 409 "query unavailable" while it sheds load.
+                failed_once.add("query")
+                return httpx.Response(409, json={"error": "query unavailable"})
             result = reads(request)
             if result is not None:
                 return result
@@ -253,7 +257,7 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky,
         hub, http, "dummy", config, cache, stamp="2026-12-02T12:00:00.000Z"
     )
     assert out["ready"] == 2 and out["failed"] == 0
-    assert pauses == ([availability_sync.RETRY_PAUSE] if flaky else [])
+    assert pauses == ([availability_sync.RETRY_PAUSE] * 2 if flaky else [])
     assert out["unsupported_regions"] == 1
     assert len(state.tables["snapshots"]) == 2
     assert "/3/tv/78/watch/providers" not in seen

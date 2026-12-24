@@ -5,6 +5,8 @@ import time
 import uuid
 from datetime import datetime, timedelta
 
+import httpx
+
 from core.hub import now_iso
 
 
@@ -32,7 +34,15 @@ def query(hub, binding, filters, *, order=None, limit=200):
     out = []
     cursors = set()
     for _ in range(10):
-        page = hub.post("/v1/rows/query", body)
+        for attempt in range(3):
+            try:
+                page = hub.post("/v1/rows/query", body)
+                break
+            except httpx.HTTPStatusError as exc:
+                # A read is safe to repeat; the hub answers 409/503 while it sheds load.
+                if attempt == 2 or exc.response.status_code not in (409, 503):
+                    raise
+                time.sleep(RETRY_PAUSE)
         if not isinstance(page.get("rows"), list):
             raise PublicationError("Missing query rows")
         out.extend(page["rows"])
