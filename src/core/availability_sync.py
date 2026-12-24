@@ -1,10 +1,15 @@
 """Shared availability ingestion through runtime bindings and the scoped Soma API."""
 
 import json
+import time
 import uuid
 from datetime import datetime, timedelta
 
 from core.hub import now_iso
+
+
+# The hub sheds load in 10 s windows; an immediate retry lands in the same one.
+RETRY_PAUSE = 15
 
 
 class PublicationError(ValueError):
@@ -424,6 +429,7 @@ def refresh(hub, http, key, config, state, *, stamp=None):
                         # A replay resumes the same staged snapshot, so one retry absorbs a
                         # transient hub failure instead of failing the whole run.
                         _log_failure("availability_publish_retried", exc, kind=kind, item=row["id"])
+                        time.sleep(RETRY_PAUSE)
                         publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
                     out[
                         {"Ready": "ready", "Region Missing": "region_missing", "Error": "failed"}[

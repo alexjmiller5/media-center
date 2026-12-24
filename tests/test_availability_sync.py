@@ -174,7 +174,9 @@ def test_error_attempt_preserves_existing_success_and_all_user_tables():
 
 
 @pytest.mark.parametrize("flaky", [False, True])
-def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky):
+def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky, monkeypatch):
+    pauses = []
+    monkeypatch.setattr(availability_sync.time, "sleep", pauses.append)
     import httpx
     from core.hub import HubClient
     from fakehub import hub_reads
@@ -251,6 +253,7 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky)
         hub, http, "dummy", config, cache, stamp="2026-12-02T12:00:00.000Z"
     )
     assert out["ready"] == 2 and out["failed"] == 0
+    assert pauses == ([availability_sync.RETRY_PAUSE] if flaky else [])
     assert out["unsupported_regions"] == 1
     assert len(state.tables["snapshots"]) == 2
     assert "/3/tv/78/watch/providers" not in seen
