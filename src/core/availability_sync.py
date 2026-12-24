@@ -12,6 +12,8 @@ from core.hub import now_iso
 
 # The hub sheds load in 10 s windows; an immediate retry lands in the same one.
 RETRY_PAUSE = 15
+# Titles published per hub round; their offers must fit one bounded readback query.
+BATCH = 25
 
 
 class PublicationError(ValueError):
@@ -92,95 +94,139 @@ def _evidence(key, table, target, stamp, detail):
 
 
 def publish(hub, bindings, kind, identifier, region, stamp, normalized, archive_key):
-    """Stage, verify every expected offer, retain proof, then publish. Replays never edit Ready."""
-    if kind not in ("movie", "tv") or normalized["result"] not in (
-        "Ready",
-        "Region Missing",
-        "Error",
-    ):
-        raise PublicationError("Invalid snapshot")
-    if normalized["result"] == "Ready" and not archive_key:
-        raise PublicationError("Ready requires retained source")
+    return publish_many(
+        hub, bindings, stamp, [(kind, identifier, region, normalized, archive_key)]
+    )[0]
+
+
+def publish_many(hub, bindings, stamp, entries):
+    """Stage, verify every expected offer, retain proof, then publish. Replays never edit Ready.
+
+    Entries are (kind, identifier, region, normalized, archive_key); every step is one hub
+    call for the whole list, so a failure leaves all of them unpublished and replayable.
+    """
     snapshot, provider, offer = (bindings[k] for k in ("snapshots", "providers", "offers"))
-    sid = str(
-        uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            json.dumps(
-                [kind, identifier, region, stamp, archive_key, normalized["result"]],
-                separators=(",", ":"),
-            ),
-        )
-    )
-    values = {
-        "id": sid,
-        "movieID": identifier if kind == "movie" else None,
-        "showID": identifier if kind == "tv" else None,
-        "region": region,
-        "checkedAt": stamp,
-        "sourceURL": normalized["source_url"],
-    }
-    rows = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
-    if (
-        rows
-        and all(rows[0].get(snapshot["fields"][k]) == v for k, v in values.items())
-        and rows[0].get(snapshot["fields"]["result"]) == normalized["result"]
-    ):
-        return sid
-    initial = "Staging" if normalized["result"] == "Ready" else normalized["result"]
-    _insert(hub, snapshot["table"], [_row(snapshot, {**values, "result": initial}, stamp)])
-    if initial != "Staging":
-        if archive_key:
-            _insert(
-                hub,
-                "provenance",
-                [
-                    _evidence(
-                        archive_key,
-                        snapshot["table"],
-                        sid,
-                        stamp,
-                        {"cue": "Country observation in retained TMDB response"},
-                    )
-                ],
+    sf = snapshot["fields"]
+    work = {}
+    for kind, identifier, region, normalized, archive_key in entries:
+        if kind not in ("movie", "tv") or normalized["result"] not in (
+            "Ready",
+            "Region Missing",
+            "Error",
+        ):
+            raise PublicationError("Invalid snapshot")
+        if normalized["result"] == "Ready" and not archive_key:
+            raise PublicationError("Ready requires retained source")
+        sid = str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                json.dumps(
+                    [kind, identifier, region, stamp, archive_key, normalized["result"]],
+                    separators=(",", ":"),
+                ),
             )
-        return sid
-    current = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
-    if (
-        len(current) != 1
-        or current[0].get(snapshot["fields"]["result"]) != "Staging"
-        or any(current[0].get(snapshot["fields"][k]) != v for k, v in values.items())
+        )
+        work[sid] = {
+            "normalized": normalized,
+            "archive": archive_key,
+            "values": {
+                "id": sid,
+                "movieID": identifier if kind == "movie" else None,
+                "showID": identifier if kind == "tv" else None,
+                "region": region,
+                "checkedAt": stamp,
+                "sourceURL": normalized["source_url"],
+            },
+        }
+    sids = list(work)
+
+    def read(ids):
+        rows = query(hub, snapshot, [predicate(sf["id"], "in", ids)]) if ids else []
+        return {r[sf["id"]]: r for r in rows}
+
+    def same(row, w):
+        return all(row.get(sf[k]) == v for k, v in w["values"].items())
+
+    found = read(list(work))
+    for sid, row in found.items():
+        if same(row, work[sid]) and row.get(sf["result"]) == work[sid]["normalized"]["result"]:
+            del work[sid]
+    if not work:
+        return sids
+    staged = {s: w for s, w in work.items() if w["normalized"]["result"] == "Ready"}
+    _insert(
+        hub,
+        snapshot["table"],
+        [
+            _row(
+                snapshot,
+                {**w["values"], "result": "Staging" if s in staged else w["normalized"]["result"]},
+                stamp,
+            )
+            for s, w in work.items()
+        ],
+    )
+    _insert(
+        hub,
+        "provenance",
+        [
+            _evidence(
+                w["archive"],
+                snapshot["table"],
+                s,
+                stamp,
+                {"cue": "Country observation in retained TMDB response"},
+            )
+            for s, w in work.items()
+            if s not in staged and w["archive"]
+        ],
+    )
+    if not staged:
+        return sids
+    current = read(list(staged))
+    if set(current) != set(staged) or any(
+        current[s].get(sf["result"]) != "Staging" or not same(current[s], w)
+        for s, w in staged.items()
     ):
         raise PublicationError("Snapshot changed before publication")
-    providers = [
-        _row(
+    providers = {
+        p["id"]: _row(
             provider,
             {"id": p["id"], "name": p["name"], "logoPath": p["logo_path"], "checkedAt": stamp},
             stamp,
         )
-        for p in normalized["providers"]
-    ]
-    _push(hub, provider["table"], providers)
-    manifest = [
-        {"id": f"{sid}:{p['provider_id']}:{p['offer_type']}", **p} for p in normalized["offers"]
-    ]
+        for w in staged.values()
+        for p in w["normalized"]["providers"]
+    }
+    _push(hub, provider["table"], list(providers.values()))
+    manifests = {
+        s: [
+            {"id": f"{s}:{p['provider_id']}:{p['offer_type']}", **p}
+            for p in w["normalized"]["offers"]
+        ]
+        for s, w in staged.items()
+    }
     expected = [
         _row(
             offer,
             {
                 "id": p["id"],
-                "availabilityID": sid,
+                "availabilityID": s,
                 "providerID": p["provider_id"],
                 "offerType": p["offer_type"],
                 "displayPriority": p["display_priority"],
             },
             stamp,
         )
+        for s, manifest in manifests.items()
         for p in manifest
     ]
     if len({r["id"] for r in expected}) != len(expected):
         raise PublicationError("Duplicate expected offers")
     _insert(hub, offer["table"], expected)
-    actual = query(hub, offer, [predicate(offer["fields"]["availabilityID"], "eq", sid)])
+    # shortcut: query() reads at most 2000 rows; a list with more offers fails here and the
+    # caller republishes its entries one by one.
+    actual = query(hub, offer, [predicate(offer["fields"]["availabilityID"], "in", list(staged))])
     keys = [
         offer["fields"][k]
         for k in ("id", "availabilityID", "providerID", "offerType", "displayPriority")
@@ -191,56 +237,55 @@ def publish(hub, bindings, kind, identifier, region, stamp, normalized, archive_
 
     if canonical(actual) != canonical(expected):
         raise PublicationError("Incomplete offer readback")
-    proof = [
-        _evidence(
-            archive_key,
-            snapshot["table"],
-            sid,
-            stamp,
-            {
-                "cue": "Complete country offer set from retained TMDB response",
-                "offer_manifest": manifest,
-            },
+    proof = []
+    for s, w in staged.items():
+        proof.append(
+            _evidence(
+                w["archive"],
+                snapshot["table"],
+                s,
+                stamp,
+                {
+                    "cue": "Complete country offer set from retained TMDB response",
+                    "offer_manifest": manifests[s],
+                },
+            )
         )
-    ]
-    proof += [
-        _evidence(
-            archive_key,
-            provider["table"],
-            p["id"],
-            stamp,
-            {"cue": "Provider metadata in retained TMDB response"},
-        )
-        for p in normalized["providers"]
-    ]
-    proof += [
-        _evidence(
-            archive_key, offer["table"], p["id"], stamp, {"cue": "Offer in retained TMDB response"}
-        )
-        for p in manifest
-    ]
+        proof += [
+            _evidence(
+                w["archive"],
+                provider["table"],
+                p["id"],
+                stamp,
+                {"cue": "Provider metadata in retained TMDB response"},
+            )
+            for p in w["normalized"]["providers"]
+        ]
+        proof += [
+            _evidence(
+                w["archive"],
+                offer["table"],
+                p["id"],
+                stamp,
+                {"cue": "Offer in retained TMDB response"},
+            )
+            for p in manifests[s]
+        ]
     _insert(hub, "provenance", proof)
-    previous = current[0][snapshot["fields"]["updatedAt"]]
-    next_stamp = (
-        (datetime.fromisoformat(previous.replace("Z", "+00:00")) + timedelta(milliseconds=1))
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
-    _push(
-        hub,
-        snapshot["table"],
-        [
-            {
-                "id": sid,
-                snapshot["fields"]["result"]: "Ready",
-                snapshot["fields"]["updatedAt"]: max(now_iso(), next_stamp),
-            }
-        ],
-    )
-    final = query(hub, snapshot, [predicate(snapshot["fields"]["id"], "eq", sid)], limit=1)
-    if len(final) != 1 or final[0].get(snapshot["fields"]["result"]) != "Ready":
+    ready = []
+    for s in staged:
+        previous = current[s][sf["updatedAt"]]
+        next_stamp = (
+            (datetime.fromisoformat(previous.replace("Z", "+00:00")) + timedelta(milliseconds=1))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+        ready.append({"id": s, sf["result"]: "Ready", sf["updatedAt"]: max(now_iso(), next_stamp)})
+    _push(hub, snapshot["table"], ready)
+    final = read(list(staged))
+    if set(final) != set(staged) or any(r.get(sf["result"]) != "Ready" for r in final.values()):
         raise PublicationError("Ready publication not observed")
-    return sid
+    return sids
 
 
 def _retain(hub, prefix, suffix, content):
@@ -380,6 +425,33 @@ def refresh(hub, http, key, config, state, *, stamp=None):
     }
     sb = bindings["snapshots"]
     sf = sb["fields"]
+    counts = {"Ready": "ready", "Region Missing": "region_missing", "Error": "failed"}
+    error = {"result": "Error", "source_url": None, "providers": [], "offers": []}
+    pending = []
+
+    def flush():
+        try:
+            publish_many(hub, bindings, stamp, pending)
+            for entry in pending:
+                out[counts[entry[3]["result"]]] += 1
+        except Exception as exc:
+            # A replay resumes the same staged snapshots, so one pass item by item absorbs
+            # a transient hub failure instead of failing the whole run.
+            _log_failure("availability_publish_retried", exc, items=len(pending))
+            time.sleep(RETRY_PAUSE)
+            for kind, identifier, region, normalized, archive in pending:
+                try:
+                    publish(hub, bindings, kind, identifier, region, stamp, normalized, archive)
+                    out[counts[normalized["result"]]] += 1
+                except Exception as exc:
+                    out["failed"] += 1
+                    _log_failure("availability_publish_failed", exc, kind=kind, item=identifier)
+                    try:
+                        publish(hub, bindings, kind, identifier, region, stamp, error, archive)
+                    except Exception:
+                        pass  # An unavailable store cannot record the failed attempt; prior Ready survives.
+        pending.clear()
+
     for role, b in items.items():
         f = b["fields"]
         kind = "movie" if role == "movie" else "tv"
@@ -427,39 +499,14 @@ def refresh(hub, http, key, config, state, *, stamp=None):
                 # Publish an error observation; never replace a prior successful snapshot.
                 _log_failure("availability_source_failed", exc, kind=kind, item=row["id"])
             for region in due:
-                try:
-                    normalized = (
-                        availability.parse(data, region)
-                        if data is not None and archive is not None
-                        else {"result": "Error", "source_url": None, "providers": [], "offers": []}
-                    )
+                normalized = error
+                if data is not None and archive is not None:
                     try:
-                        publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
+                        normalized = availability.parse(data, region)
                     except Exception as exc:
-                        # A replay resumes the same staged snapshot, so one retry absorbs a
-                        # transient hub failure instead of failing the whole run.
-                        _log_failure("availability_publish_retried", exc, kind=kind, item=row["id"])
-                        time.sleep(RETRY_PAUSE)
-                        publish(hub, bindings, kind, row["id"], region, stamp, normalized, archive)
-                    out[
-                        {"Ready": "ready", "Region Missing": "region_missing", "Error": "failed"}[
-                            normalized["result"]
-                        ]
-                    ] += 1
-                except Exception as exc:
-                    out["failed"] += 1
-                    _log_failure("availability_publish_failed", exc, kind=kind, item=row["id"])
-                    try:
-                        publish(
-                            hub,
-                            bindings,
-                            kind,
-                            row["id"],
-                            region,
-                            stamp,
-                            {"result": "Error", "source_url": None, "providers": [], "offers": []},
-                            archive,
-                        )
-                    except Exception:
-                        pass  # An unavailable store cannot record the failed attempt; prior Ready survives.
+                        _log_failure("availability_parse_failed", exc, kind=kind, item=row["id"])
+                pending.append((kind, row["id"], region, normalized, archive))
+            if len(pending) >= BATCH:
+                flush()
+    flush()
     return out

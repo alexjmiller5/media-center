@@ -260,6 +260,10 @@ def test_daily_refresh_covers_saved_movies_and_every_live_show_retry_safe(flaky,
     assert pauses == ([availability_sync.RETRY_PAUSE] * 2 if flaky else [])
     assert out["unsupported_regions"] == 1
     assert len(state.tables["snapshots"]) == 2
+    if not flaky:
+        # Both titles travel in one hub call per step, not one publication each.
+        writes = [c[:2] for c in state.calls if c[1] in ("snapshots", "offers")]
+        assert writes == [("insert", "snapshots"), ("insert", "offers"), ("push", "snapshots")]
     assert "/3/tv/78/watch/providers" not in seen
     assert state.tables["snapshots"][0]["country"] == "US"
     assert state.tables["countries"][0]["requested"] == "2026-12-01T00:00:00.000Z"
@@ -299,3 +303,46 @@ def test_latest_observation_query_does_not_walk_older_history():
     assert availability_sync.query(Latest(), bindings()["snapshots"], [], limit=1) == [
         {"id": "latest"}
     ]
+
+
+def test_publish_many_publishes_a_list_in_one_round_and_refuses_all_when_one_offer_is_missing():
+    entries = [
+        ("movie", "123", "US", ready(), "raw/synthetic/a.json"),
+        ("tv", "77", "US", ready(), "raw/synthetic/b.json"),
+        (
+            "movie",
+            "9",
+            "US",
+            {"result": "Region Missing", "source_url": None, "providers": [], "offers": []},
+            "raw/synthetic/c.json",
+        ),
+    ]
+    stamp = "2026-12-02T12:00:00.000Z"
+    hub = Store()
+    sids = availability_sync.publish_many(hub, bindings(), stamp, entries)
+    assert len(set(sids)) == 3
+    assert sorted(r["state"] for r in hub.tables["snapshots"]) == [
+        "Ready",
+        "Ready",
+        "Region Missing",
+    ]
+    assert {r["snapshot"] for r in hub.tables["offers"]} == set(sids[:2])
+    assert [c[:2] for c in hub.calls if c[1] == "offers"] == [("insert", "offers")]
+    assert {p["to_ref"] for p in hub.tables["provenance"]} >= set(sids)
+    hub.calls = []
+    assert availability_sync.publish_many(hub, bindings(), stamp, entries) == sids
+    assert hub.calls == []
+
+    broken = Store()
+    real = broken.post
+
+    def drop_one(path, body):
+        page = real(path, body)
+        if body["table"] == "offers":
+            page["rows"] = page["rows"][:1]
+        return page
+
+    broken.post = drop_one
+    with pytest.raises(availability_sync.PublicationError):
+        availability_sync.publish_many(broken, bindings(), stamp, entries)
+    assert "Ready" not in {r["state"] for r in broken.tables["snapshots"]}

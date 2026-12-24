@@ -278,8 +278,10 @@ and exact equality to the stored live offer set. Provider/offer/country edges us
 the same retained original. Ready publication uses a strictly newer update stamp
 and requires readback; uncertainty never retries a Ready update blindly.
 Country-list refresh patches source-owned fields only, preserving request times.
-Only requested, currently supported countries and saved movies or saved/followed
-shows are refreshed. Snapshots/offers remain on the hub; the volume cache holds
+Only requested, currently supported countries, saved movies and every live show
+are refreshed. Titles are published 25 at a time: each step (stage, offers, readback,
+evidence, Ready) is one hub call for the whole group, and a group that fails any step
+is republished title by title after a pause. Snapshots/offers remain on the hub; the volume cache holds
 only incremental source catalogs, not growing availability history. A same-UTC-day
 success or missing-region result is reused; failed attempts can retry on the next
 run. The absence of optional configuration leaves the base ingestion unchanged.
