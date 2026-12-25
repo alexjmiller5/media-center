@@ -171,18 +171,11 @@ never echo the required user-owned `follow` field.
 
 ## Streaming availability
 
-The `media-center-streaming` enrollment profile exposes the optional streaming catalog to Soma clients.
-The operator supplies installation-specific bindings and narrow grants through
-Soma's supported profile configuration. A client only needs the usual Soma URL
-and its own browser-approved device credential.
-
-In Filters, choose a country, then select Subscription, Rent or Buy and optional
-providers. No offer/provider selection includes all supported types/providers.
-Choosing a country explicitly requests daily coverage; the first result can take
-up to 24 hours. A missing observation is unknown, not proof that a title is absent.
-Detail views show the observation time, old/uncertain state and the TMDB watch link.
+The optional streaming catalog is stored in Soma for any Soma client to read.
+Requesting a country starts daily coverage; the first result can take up to 24
+hours. A missing observation is unknown, not proof that a title is absent.
 Availability is supplied by JustWatch through TMDB and can change after observation.
-These controls never change a title's saved status or watch dates.
+Availability never changes a title's saved status or watch dates.
 
 The operator reuses the existing daily ingestion job, with a successor scoped
 poller profile and the service-side runtime bindings documented in AGENTS.md.
