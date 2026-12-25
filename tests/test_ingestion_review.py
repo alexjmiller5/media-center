@@ -74,7 +74,7 @@ def test_failed_article_chunk_recovers_before_overlapping_source(
             row.update(
                 status="Finished",
                 note="Keep",
-                read_on="2026-09-01",
+                date_read="2026-09-01",
                 tags='["saved"]',
                 updated_at="2026-09-01T00:00:01.000Z",
             )
@@ -167,7 +167,7 @@ def test_primary_chunk_acknowledgments_survive_later_failure(kind):
 
 
 def test_tv_refreshes_source_facts_without_reinitializing_history_or_ownership():
-    user = {"status": "Finished", "note": "Keep", "watched_on": "2026-08-01"}
+    user = {"status": "Finished", "note": "Keep", "date_watched": "2026-08-01"}
     existing = [
         {
             "id": "same",
@@ -302,7 +302,7 @@ def test_tv_unscheduled_episode_refresh_retries_rejection_without_new_item_or_ed
             return pipeline.sync_tv(hub, http, "synthetic")
 
     assert run()["episodes"] == 1
-    hub.tables["tv_episodes"][0].update(status="Priority", note="Keep", watched_on="2026-08-01")
+    hub.tables["tv_episodes"][0].update(status="Priority", note="Keep", date_watched="2026-08-01")
     saved = copy.deepcopy(hub.tables["tv_episodes"])
     edges = copy.deepcopy(hub.tables["provenance"])
     episode.update(air_date="2026-09-01", name="Released", runtime=42)
@@ -313,7 +313,7 @@ def test_tv_unscheduled_episode_refresh_retries_rejection_without_new_item_or_ed
     assert run() == {"shows": 1, "episodes": 0, "failed": 0, "rejected": 0}
     row = hub.tables["tv_episodes"][0]
     assert (row["air_date"], row["title"], row["runtime_min"]) == ("2026-09-01", "Released", 42)
-    assert (row["status"], row["note"], row["watched_on"]) == ("Priority", "Keep", "2026-08-01")
+    assert (row["status"], row["note"], row["date_watched"]) == ("Priority", "Keep", "2026-08-01")
     assert hub.tables["provenance"] == edges
     writes = copy.deepcopy(hub.pushed)
     assert run()["episodes"] == 0
