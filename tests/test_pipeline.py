@@ -911,7 +911,7 @@ def test_sync_tv_updates_still_without_clearing_old_images_or_user_fields():
 def test_podcast_sync_caps_initial_import_and_only_updates_release_metadata():
     url = "https://publisher.test/show.rss"
     source = {"id": "show-1", "rss_url": url}
-    curated = {"id": "existing", "status": "Finished", "date_listened": "2024-01-12"}
+    curated = {"id": "existing", "status": "Finished", "listened_on": "2024-01-12"}
     hub = FakeHub({"podcast_sources": [source], "podcast_episodes": [curated]})
 
     def item(day, audio=None):
