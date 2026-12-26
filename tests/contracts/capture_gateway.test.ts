@@ -14,7 +14,7 @@ const {ensureAuthReady,hashToken}=await import(resolve(soma,'worker/src/auth.js'
 test('native-shaped capture crosses gateway, resolver and real hub without losing user state',async()=>{
  const DB=new D1Shim(),AUTH_DB=new D1Shim();
  DB.db.exec(`
- CREATE TABLE articles(id TEXT PRIMARY KEY,title TEXT,status TEXT,saved INTEGER DEFAULT 0,note TEXT,tags TEXT,date_read TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT,hub_at TEXT);
+ CREATE TABLE articles(id TEXT PRIMARY KEY,title TEXT,status TEXT,saved INTEGER DEFAULT 0,note TEXT,tags TEXT,read_on TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT,hub_at TEXT);
  CREATE TABLE catalog_tables(id TEXT PRIMARY KEY,kind TEXT,deleted_at TEXT);
  INSERT INTO catalog_tables VALUES('articles','table',NULL);
  CREATE TABLE catalog_properties(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,type TEXT,required INTEGER,sort INTEGER,options TEXT,options_sql TEXT,ref_table TEXT,derived_by TEXT,inputs TEXT,deleted_at TEXT);

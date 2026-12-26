@@ -50,7 +50,7 @@ def capture_service(store, gateways, hub, run_model, *, profile, scopes, policy)
                 "saved": "saved",
                 "status": "status",
                 "note": "note",
-                "consumed_at": "date_listened",
+                "consumed_at": "listened_on",
             },
             "create_policy": policy,
         },

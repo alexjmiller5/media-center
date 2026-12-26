@@ -114,7 +114,7 @@ def test_bluesky_sync_preserves_user_state_tombstones_and_retries(reject_first):
             "id": f"{PROFILE}/post/read",
             "status": "Finished",
             "note": "Keep",
-            "date_read": "2026-09-02",
+            "read_on": "2026-09-02",
             "tags": '["saved"]',
             "updated_at": "2026-09-02T00:00:00.000Z",
         },
