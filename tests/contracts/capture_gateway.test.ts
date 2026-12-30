@@ -17,11 +17,11 @@ test('native-shaped capture crosses gateway, resolver and real hub without losin
  CREATE TABLE articles(id TEXT PRIMARY KEY,title TEXT,status TEXT,saved INTEGER DEFAULT 0,note TEXT,tags TEXT,read_on TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT,hub_at TEXT);
  CREATE TABLE catalog_tables(id TEXT PRIMARY KEY,kind TEXT,deleted_at TEXT);
  INSERT INTO catalog_tables VALUES('articles','table',NULL);
- CREATE TABLE catalog_properties(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,type TEXT,required INTEGER,sort INTEGER,options TEXT,options_sql TEXT,ref_table TEXT,derived_by TEXT,inputs TEXT,deleted_at TEXT);
+ CREATE TABLE catalog_columns(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,type TEXT,required INTEGER,sort INTEGER,options TEXT,options_sql TEXT,ref_table TEXT,derived_by TEXT,inputs TEXT,deleted_at TEXT);
  CREATE TABLE catalog_rules(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,kind TEXT,enforce INTEGER,scope TEXT,sql TEXT,text TEXT,deleted_at TEXT);
  CREATE TABLE history(id TEXT PRIMARY KEY,tbl TEXT,row_id TEXT,col TEXT,old TEXT,new TEXT,origin TEXT,created_at TEXT,updated_at TEXT,deleted_at TEXT,hub_at TEXT);
  CREATE TABLE provenance(id TEXT PRIMARY KEY,to_kind TEXT,to_ref TEXT,field TEXT,from_kind TEXT,from_ref TEXT,rel TEXT,asserted_by TEXT,inputs_hash TEXT,value_hash TEXT,produced_at TEXT,updated_at TEXT,deleted_at TEXT,hub_at TEXT);
- INSERT INTO catalog_properties(id,tbl,col,type) VALUES ('articles.title','articles','title','text'),('articles.saved','articles','saved','bool'),('articles.status','articles','status','text');
+ INSERT INTO catalog_columns(id,tbl,col,type) VALUES ('articles.title','articles','title','text'),('articles.saved','articles','saved','bool'),('articles.status','articles','status','text');
  `);
  await ensureAuthReady(AUTH_DB);
  AUTH_DB.db.query('INSERT INTO _tokens(hash,name,scopes) VALUES (?,?,?)').run(await hashToken('synthetic-writer'),'writer','tables:read:articles,tables:write:articles');

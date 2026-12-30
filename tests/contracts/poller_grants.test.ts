@@ -53,23 +53,23 @@ const properties:(string|number|null)[][]=[
 ];
 // Soma's origin option queries, which the narrow edge check admits exactly.
 const originOptions={
- from_kind:"SELECT DISTINCT derived_by FROM catalog_properties WHERE derived_by IS NOT NULL AND deleted_at IS NULL",
+ from_kind:"SELECT DISTINCT derived_by FROM catalog_columns WHERE derived_by IS NOT NULL AND deleted_at IS NULL",
  to_kind:"SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 1) != '_' AND name NOT LIKE 'catalog!_%' ESCAPE '!' AND name NOT LIKE 'sqlite%' AND name != 'provenance'",
 };
 
 function hubDb() {
  const DB=new D1Shim();
  DB.db.exec(`CREATE TABLE catalog_tables(id TEXT PRIMARY KEY,kind TEXT,deleted_at TEXT);
-  CREATE TABLE catalog_properties(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,type TEXT,sort INTEGER,required INTEGER,options TEXT,options_sql TEXT,ref_table TEXT,default_value TEXT,derived_by TEXT,inputs TEXT,deleted_at TEXT);
+  CREATE TABLE catalog_columns(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,type TEXT,sort INTEGER,required INTEGER,options TEXT,options_sql TEXT,ref_table TEXT,default_value TEXT,derived_by TEXT,inputs TEXT,deleted_at TEXT);
   CREATE TABLE catalog_rules(id TEXT PRIMARY KEY,tbl TEXT,col TEXT,kind TEXT,enforce INTEGER,scope TEXT,sql TEXT,text TEXT,deleted_at TEXT);`);
  for(const [table,cols] of Object.entries(columns)){
   DB.db.exec(`CREATE TABLE "${table}"(id TEXT PRIMARY KEY,${cols},created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),deleted_at TEXT,hub_at TEXT);
    CREATE TRIGGER "${table}_updated_at" AFTER UPDATE ON "${table}" FOR EACH ROW WHEN NEW.updated_at = OLD.updated_at BEGIN UPDATE "${table}" SET updated_at = (strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE rowid = NEW.rowid; END`);
   if(table!=='history')DB.db.query("INSERT INTO catalog_tables VALUES (?,'table',NULL)").run(table);
  }
- const property=DB.db.query('INSERT INTO catalog_properties(id,tbl,col,type,required,options,ref_table,derived_by,inputs) VALUES (?,?,?,?,?,?,?,?,?)');
+ const property=DB.db.query('INSERT INTO catalog_columns(id,tbl,col,type,required,options,ref_table,derived_by,inputs) VALUES (?,?,?,?,?,?,?,?,?)');
  for(const [t,c,type,required,options,ref,derived] of properties)property.run(`${t}.${c}`,t,c,type,required,options,ref,derived,derived?'["id"]':null);
- for(const [col,sql] of Object.entries(originOptions))DB.db.query('UPDATE catalog_properties SET options_sql=? WHERE id=?').run(sql,`provenance.${col}`);
+ for(const [col,sql] of Object.entries(originOptions))DB.db.query('UPDATE catalog_columns SET options_sql=? WHERE id=?').run(sql,`provenance.${col}`);
  // A confined enforced invariant, like the estate's source tables carry.
  DB.db.query("INSERT INTO catalog_rules(id,tbl,kind,enforce,scope,sql) VALUES ('franchise-order','tv_shows','invariant',1,'table',?)")
   .run('SELECT id FROM changed WHERE deleted_at IS NULL AND franchise_order IS NOT NULL AND (franchise_id IS NULL OR franchise_order < 1)');
